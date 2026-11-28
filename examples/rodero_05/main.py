@@ -170,8 +170,9 @@ checkpoint replaces. The lagged LU is not part of a checkpoint: a restarted run
 factorizes afresh at its first solve, so it differs from the uninterrupted run within
 the solver tolerances, not bit for bit.
 
-Serial only. The 800 ms run takes 1.5 to 2 h on one core (the showcase run 5423 s, 4701 s
-of it mechanics); ``--t-end 20`` is the smoke test (physcardems' ``em_tref7_short.toml``).
+Serial only. The 800 ms run takes 1.5 to 2 h on one core (the showcase run 4949 s: the
+settling 674 s, mechanics 4400 s); ``--t-end 20`` is the smoke test (physcardems'
+``em_tref7_short.toml``).
 """
 
 import argparse

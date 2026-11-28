@@ -23,8 +23,8 @@ Durrer's; `--ep lat-stimulus` reproduces em_tref7's. The module docstring of
 ![The heart through the beat, coloured by the transmembrane potential](media/rodero_heart.gif)
 
 The heart is drawn base up, apex down, cut along the long axis through both ventricles and seen from the anterior side. One 800 ms beat of the default run (`--ep re+`, Durrer activation, `Tref` 7), computed
-locally on commit `cb35eeb` (clean tree; `media/provenance.json` records it and the
-drawing's), not by CI. The command was
+locally on commit `0d49bf9` (a clean tree when it started; `media/provenance.json` records
+it and the drawing's), not by CI. The command was
 
 ```bash
 cd examples/rodero_05
@@ -32,17 +32,21 @@ python3 main.py --output-dir output/showcase --overwrite
 python3 post.py --output-dir output/showcase --media --media-dir media
 ```
 
-- It reached `t_end` and Newton converged at every one of the 400 steps (2 to 5
-  iterations, mean 3.2); 8 steps needed one retry with a fresh preconditioner. det F
+- The heart started settled: 110 solves at rest and zero pressure took the LV from its
+  reference volume of 84.7 mL to 70.0 mL and the RV from 71.8 mL to 65.6 mL, and the
+  preload filled them from there. The first frames therefore show no contraction.
+- It reached `t_end` and Newton converged at every one of the 400 steps (2 to 6
+  iterations, mean 3.1); 14 steps needed one retry with a fresh preconditioner. det F
   stayed positive (minimum 0.53).
 - Durrer activation takes 51.6 ms to cover the myocardium, starting at 130 ms, which
   matches the span of the case's local activation-time map over the same vertices
   (51.7 ms).
 - Both ventricles went through the five phases in order. LV: end-diastolic volume
-  100.2 mL, end-systolic 64.0 mL, ejection fraction 36 %, peak pressure 98 mmHg. RV:
-  69.7 mL, 59.0 mL, 15 %, peak 25 mmHg.
-- The run took 5423 s (1.5 h) on one core, 4701 s of it in mechanics and 544 s in the
-  cell models (`timings.json`).
+  100.6 mL, end-systolic 64.0 mL, ejection fraction 36 %, peak pressure 98 mmHg. RV:
+  69.9 mL, 59.0 mL, 16 %, peak 26 mmHg.
+- The run took 4949 s (1.4 h) on one core: 674 s of set-up, nearly all of it the
+  settling, 4400 s of mechanics in the beat and 406 s in the cell models
+  (`timings.json`).
 
 ![Pressure-volume loops](media/rodero_pv_loops.png)
 

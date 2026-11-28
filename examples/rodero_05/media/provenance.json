@@ -1,20 +1,20 @@
 {
   "provenance": {
-    "git_commit": "8673f9a5d70b5256c1f5e7fe73eea80799dc873b",
+    "git_commit": "19f6f411e42f6ae4888a15ee27dd0b298c9314c7",
     "git_dirty": false,
     "versions": {
       "simcardemsx": "0.3.0",
       "fenics-dolfinx": "0.11.0.post0",
       "fenicsx-pulse": "0.11.1",
-      "fenicsx-beat": "0.15.0",
-      "gotranx": "2.11.0",
+      "fenicsx-beat": "0.12.0",
+      "gotranx": "2.4.0",
       "crossbridge": "0.3.4",
       "io4dolfinx": "1.3.0",
       "numpy": "2.5.3",
       "petsc4py": "3.25.1"
     },
     "n_ranks": 1,
-    "utc": "2026-11-28T20:47:46.316598+00:00"
+    "utc": "2026-11-28T23:01:39.520214+00:00"
   },
   "runs": {
     "rodero_05": {
@@ -26,7 +26,7 @@
       "save_every_ep": 1.0,
       "checkpoint_every": 50.0,
       "restart": false,
-      "overwrite": true,
+      "overwrite": false,
       "dt_mech": 2.0,
       "dt_ep": 0.05,
       "case_dir": {
@@ -250,6 +250,11 @@
         "tension_scale": "the myocardium mask (DG0): 0 in the valve plugs",
         "initial_states": "the .ode's defaults"
       },
+      "start": {
+        "settle_rtol": 1e-05,
+        "settle_window": 10,
+        "settle_max_solves": 500
+      },
       "solver": {
         "preconditioner_lag": 20,
         "petsc_options": {
@@ -346,21 +351,21 @@
       },
       "history": [
         {
-          "git_commit": "cb35eeb116d606e0b1fd23e9f49f66fa7855a86a",
+          "git_commit": "0d49bf93a2d573629035389129c07176e38cf082",
           "git_dirty": false,
           "versions": {
             "simcardemsx": "0.3.0",
             "fenics-dolfinx": "0.11.0.post0",
             "fenicsx-pulse": "0.11.1",
-            "fenicsx-beat": "0.15.0",
-            "gotranx": "2.11.0",
+            "fenicsx-beat": "0.12.0",
+            "gotranx": "2.4.0",
             "crossbridge": "0.3.4",
             "io4dolfinx": "1.3.0",
             "numpy": "2.5.3",
             "petsc4py": "3.25.1"
           },
           "n_ranks": 1,
-          "utc": "2026-11-28T18:05:13.529898+00:00"
+          "utc": "2026-11-28T21:37:04.999476+00:00"
         }
       ]
     }
@@ -373,5 +378,5 @@
     "--media-dir",
     "media"
   ],
-  "date": "2026-11-28T20:47:53+00:00"
+  "date": "2026-11-28T23:01:41+00:00"
 }
