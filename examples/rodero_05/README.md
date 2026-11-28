@@ -17,11 +17,42 @@ The run reproduces the `em_tref7` run of the `rodero_05` case in physcardems, Je
 Wang's electromechanics stack, on simcardemsx and pulse. The module docstring of
 `main.py` lists the known differences from it.
 
+## Results
+
+![The heart through the beat, coloured by the transmembrane potential](media/rodero_heart.gif)
+
+One 800 ms beat of the default run (`--ep re+`, Durrer activation, `Tref` 7), computed
+locally on commit `06609d8` (clean tree; `media/provenance.json` records it and the
+drawing's), not by CI. The command was
+
+```bash
+cd examples/rodero_05
+python3 main.py --output-dir output/showcase
+python3 post.py --output-dir output/showcase --media --media-dir media
+```
+
+- It reached `t_end` and Newton converged at every one of the 400 steps (2 to 5
+  iterations, mean 3.2); 9 steps needed one retry with a fresh preconditioner. det F
+  stayed positive (minimum 0.53).
+- Durrer activation takes 51.6 ms to cover the myocardium, the span of the case's own
+  local activation times, starting at 130 ms.
+- Both ventricles went through the five phases in order. LV: end-diastolic volume
+  100.2 mL, end-systolic 64.0 mL, ejection fraction 36 %, peak pressure 97 mmHg. RV:
+  69.7 mL, 59.0 mL, 15 %, peak 26 mmHg.
+- The run took 7181 s (2 h) on one core, 6197 s of it in mechanics and 726 s in the cell
+  models (`timings.json`).
+
+![Pressure-volume loops](media/rodero_pv_loops.png)
+
+![Pseudo-ECG](media/rodero_ecg.png)
+
 ## The set-up
 
 - **EP**: beat's monodomain on P1, with the EP half of the zeta split. Every node
-  starts from the steady state of its cell type (endo, mid or epi) and is activated by
-  the cell model's own stimulus at its local activation time, read from the case. EP
+  starts from the steady state of its cell type (endo, mid or epi). By default it is
+  activated by a reaction-eikonal foot current at a Durrer activation time solved on the
+  mechanics mesh (below); `--ep lat-stimulus` instead reproduces em_tref7's activation,
+  the cell model's own stimulus at each node's local activation time. EP
   runs under Strang splitting with the second-order Rush-Larsen cell scheme, where
   physcardems' run is first order in time, so its numbers differ at O(dt).
 - **Activation**: `GeneratedActivation`, monolithic, with the tension masked out of
@@ -32,15 +63,21 @@ Wang's electromechanics stack, on simcardemsx and pulse. The module docstring of
 
 ## Reaction-eikonal EP
 
-`--ep re+` and `--ep re-` replace ToR-ORd's own stimulus with beat's reaction-eikonal
-foot current. The case's per-node local activation time is used directly as the
-activation time `t_a` (there is no eikonal solve), and the foot current fires again
-every 800 ms, the pacing period, as the periodic stimulus does. `re+` keeps the
-monodomain PDE, which the cells then couple through; `re-` has none, so `ep_pde_s` in
-`timings.json` stays 0. `run.json` records the mode as `ep`.
+`--ep re+` (the default) and `--ep re-` replace ToR-ORd's own stimulus with beat's
+reaction-eikonal foot current. The activation time `t_a` comes from Durrer's endocardial
+activation (beat's `EndocardialActivation`: its root sites on the LV and RV endocardium
+of the myocardium, not the valve plugs, and a wave at 2 mm/ms) and a volume eikonal
+through the wall, at `CV_F` along the fibres, 2/3 of it along the sheet and 1/3 along the
+normal, all shifted to start at 130 ms, the earliest local activation time of the case.
+`CV_F` is fitted to reproduce the case's LAT span, not measured: it is above the 0.6-0.7
+mm/ms usually quoted along the fibres because it absorbs the case's fast LAT map and the
+simplified endocardial seeding, so read it as a fitted effective speed. The foot current
+fires again every 800 ms, the pacing period. `re+` keeps the monodomain PDE, which the
+cells then couple through; `re-` has none, so `ep_pde_s` in `timings.json` stays 0.
+`run.json` records the mode as `ep`, and `total_activation_ms`.
 
 `--ep` is physics: a checkpoint written before this option existed cannot be restarted
-after it, because the physics hash now holds the `ep.activation` settings.
+after it, because the physics hash holds the `ep.activation` settings.
 
 ## Running
 
@@ -50,7 +87,7 @@ physcardems, by default `third-party/physcardems/cases/rodero_05`.
 ```bash
 cd examples/rodero_05
 python3 main.py --t-end 20               # a quick check
-python3 main.py                          # one beat, 800 ms; takes hours
+python3 main.py                          # one beat, 800 ms; about 2 hours on one core
 python3 post.py --output-dir output
 ```
 
@@ -58,7 +95,7 @@ python3 post.py --output-dir output
 | --- | --- |
 | `--case-dir` | The physcardems case directory |
 | `--tref` | Scale on Land's reference tension of 120 kPa (default 7) |
-| `--ep` | `lat-stimulus` (default), `re+` or `re-` (below) |
+| `--ep` | `re+` (default), `re-` or `lat-stimulus` (below) |
 | `--t-end` | End time, in ms (default 800) |
 | `--output-dir` | Where the results go (default `output/`) |
 | `--save-every`, `--save-every-ep`, `--checkpoint-every`, `--restart`, `--overwrite` | As for the [slab](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/slab) |
@@ -68,6 +105,6 @@ python3 post.py --output-dir output
 Besides the files every application writes, `pv_loops.png` and `summary.json`, the
 latter with the cycle's phases and whether every step converged. `post.py` also writes
 tension statistics per cell type (`active_stats.csv`) and a pseudo-ECG (`ecg.csv`,
-`ecg.png`).
+`ecg.png`). `post.py --media --media-dir media` writes the images above and `provenance.json`.
 
 The run is not bit-reproducible across processes: compare runs to round-off.

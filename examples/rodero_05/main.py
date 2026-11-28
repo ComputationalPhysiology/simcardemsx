@@ -46,6 +46,8 @@ The set-up, following the run script:
 
 Known differences from physcardems, kept rather than removed:
 
+- Activation is Durrer's reaction-eikonal (``--ep re+``, the default) on the mechanics
+  mesh, not the case's LAT map; ``--ep lat-stimulus`` reproduces the run script's.
 - EP's numerics are second order in time: Strang splitting, with the cells stepped by
   ``rush_larsen_2``. The run script generates generalized Rush-Larsen code and steps it
   with ``MonodomainSplittingSolver``, which is Godunov splitting (theta 1, beat's
