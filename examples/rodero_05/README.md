@@ -70,15 +70,27 @@ activation (beat's `EndocardialActivation`: its root sites on the LV and RV endo
 of the myocardium, not the valve plugs, and a wave at 2 mm/ms) and a volume eikonal
 through the wall, at `CV_F` along the fibres, 2/3 of it along the sheet and 1/3 along the
 normal, all shifted to start at 130 ms, the earliest local activation time of the case.
-`CV_F` is fitted to reproduce the case's LAT span, not measured: it is above the 0.6-0.7
-mm/ms usually quoted along the fibres because it absorbs the case's fast LAT map and the
-simplified endocardial seeding, so read it as a fitted effective speed. The foot current
-fires again every 800 ms, the pacing period. `re+` keeps the monodomain PDE, which the
-cells then couple through; `re-` has none, so `ep_pde_s` in `timings.json` stays 0.
-`run.json` records the mode as `ep`, and `total_activation_ms`.
+The root sites are placed around the LV axis from the septum towards the anterior wall,
+and the anterior side is the one the pulmonary-valve plug (cell tag 10) is on, as in
+beat's own `from_geometry`.
 
-`--ep` is physics: a checkpoint written before this option existed cannot be restarted
-after it, because the physics hash holds the `ep.activation` settings.
+`CV_F` is fitted, not measured: it makes the activation's span over the myocardium (the
+vertices of the myocardium's cells, leaving out the valve plugs) equal to the span of the
+case's LAT map over the same vertices. It is above the 0.6-0.7 mm/ms usually quoted along
+the fibres because it absorbs the case's fast LAT map and the simplified endocardial
+seeding, so read it as a fitted effective speed. `tune_cv.py` refits it in seconds
+(`python3 tune_cv.py`, with `--case-dir` as for `main.py`); its last line goes into
+`CV_F` by hand.
+
+The foot current fires again every 800 ms, the pacing period. `re+` keeps the
+monodomain PDE, which the cells then couple through; `re-` has none, so `ep_pde_s` in
+`timings.json` stays 0. `run.json` records the mode as `ep`, and `total_activation_ms`,
+the span of `t_a` over the myocardium.
+
+`--ep` is physics, and so is everything that goes into the activation. Every checkpoint
+written before the Durrer activation is refused on restart, `--ep lat-stimulus`
+included: the physics hash holds the `ep.activation` settings, whose `t_a` entry became
+`source`. Before it, `re+` and `re-` took the case's LAT map as the activation time.
 
 ## Running
 

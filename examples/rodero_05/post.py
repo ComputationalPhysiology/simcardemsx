@@ -42,7 +42,8 @@ module imports ``main`` only inside the functions that use it. Without matplotli
 plots are skipped, with a warning, and the rest is written. Serial only.
 
 ``summary.json`` also reports ``ep``, the run's ``--ep`` mode, and, for ``re+``/``re-``,
-``total_activation_ms``, both from ``run.json``.
+``total_activation_ms``, the span of the activation times over the myocardium's vertices,
+both from ``run.json``.
 
 With ``--media``, also, into ``<output-dir>/media/`` (or ``--media-dir``), outside
 ``post/``: ``rodero_heart.gif`` (the heart warped by ``u``, coloured by ``v`` from -90 to
@@ -176,8 +177,9 @@ def summarise(
 ) -> dict[str, Any]:
     """The acceptance numbers of the run so far, from ``log.csv``'s columns alone;
     ``t_end_ms`` is where it is to end, in whole steps. ``ep`` is the run's ``--ep``
-    mode and ``total_activation_ms`` the span of its activation times (``re+``/``re-``);
-    both are ``run.json``'s, ``ep`` is reported always and the span when given.
+    mode and ``total_activation_ms`` the span of its activation times over the
+    myocardium's vertices (``re+``/``re-``); both are ``run.json``'s, ``ep`` is reported
+    always and the span when given.
 
     Row 0 is the unloaded solve, and every later row a step. ``pulse.cycle`` retries a
     failed solve at most once, so a step's first solve (``first_*``) and last solve are

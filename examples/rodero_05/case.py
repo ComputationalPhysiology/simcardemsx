@@ -11,7 +11,9 @@ and not imported from it, with the file and lines it comes from:
 - ``configs/elife/em_tref7.toml``: the ``[circulation.lv]`` and ``[circulation.rv]``
   tables, converted to SI with the run script's constants;
 - ``cases/rodero_05/case.toml`` and ``src/physcardems/ecg.py``: the electrodes of the
-  pseudo-ECG, which only ``post.py`` reads (:func:`electrodes`).
+  pseudo-ECG, which only ``post.py`` reads (:func:`electrodes`);
+- ``cases/rodero_05/convert_rodero.py``: which valve plug is which
+  (:data:`PULMONARY_VALVE_TAG`).
 
 The geometry is shrunk by :data:`REFERENCE_SCALE` about its centroid before the
 ``pulse.HeartGeometry`` is built, physcardems' stand-in for unloading the imaged heart.
@@ -65,6 +67,15 @@ TAGS = {"LV": 30, "RV": 20, "EPI": 40, "BASE": 10}
 #: Cell tags of the LV and RV myocardium (line 55, ``MYOCARDIUM_TAGS``). The other tags,
 #: 7-10, are the valve plugs.
 MYOCARDIUM_TAGS = (1, 2)
+
+#: Cell tag of the pulmonary-valve plug. physcardems' ``cases/rodero_05/convert_rodero.py``
+#: (line 29, ``TISSUE_NAMES``) names tags 7 and 9 "LV valve" and 8 and 10 "RV valve". Of
+#: the two RV plugs, 10 is the one at the end of the outflow tract: the most superior of
+#: the four plugs, in front of and to the left of the LV's outflow plug, tag 9 (the aortic
+#: valve). Tag 8, the tricuspid valve, lies lower and furthest right. beat takes the
+#: pulmonary valve as the anterior surface of the heart
+#: (``EndocardialActivation.from_geometry``), and so does the example's Durrer activation.
+PULMONARY_VALVE_TAG = 10
 
 #: Passive stiffness of the valve plugs relative to the myocardium (line 54).
 VALVE_STIFFNESS_SCALE = 3.0
@@ -167,7 +178,8 @@ class Case:
         others).
     electrodes:
         The pseudo-ECG's electrodes by name, in metres, or ``None`` if the case has no
-        electrode file (it is not a required file; Durrer activation needs it, for V3).
+        electrode file. It is not a required file: only the pseudo-ECG of ``post.py``
+        needs it.
     """
 
     geometry: pulse.HeartGeometry
@@ -259,15 +271,13 @@ def _steady_state_file(state_dir: Path, celltype: int) -> Path:
     return state_dir / f"celltype{celltype}_{CELLTYPES[celltype]}.json"
 
 
-def required_files(case_dir: Path, ep_mode: str = "lat-stimulus") -> list[Path]:
-    """Every file :func:`load_case` reads from ``case_dir``, for ``ep_mode``.
+def required_files(case_dir: Path) -> list[Path]:
+    """Every file :func:`load_case` requires in ``case_dir``.
 
     The geometry's ``geometry.bp``, ``ep_node_fields.bp`` and ``markers.json``, and the
     steady state of each cell type in the one ``steady_state_pcl800_*`` directory. With
-    no such directory, the steady states' paths hold the glob pattern. For ``re+`` and
-    ``re-`` the electrode file is required too: Durrer's anterior direction is that of
-    electrode V3, so the file is part of the physics. ``lat-stimulus`` does not need it
-    (only ``post.py``'s pseudo-ECG reads it, optionally).
+    no such directory, the steady states' paths hold the glob pattern. The electrode
+    file is not among them: only ``post.py``'s pseudo-ECG reads it.
 
     Raises
     ------
@@ -277,22 +287,19 @@ def required_files(case_dir: Path, ep_mode: str = "lat-stimulus") -> list[Path]:
     case_dir = Path(case_dir)
     geometry_dir = case_dir / GEOMETRY_DIR
     state_dir = _steady_state_dir(case_dir)
-    files = [
+    return [
         geometry_dir / "geometry.bp",
         geometry_dir / "ep_node_fields.bp",
         geometry_dir / "markers.json",
         *(_steady_state_file(state_dir, c) for c in CELLTYPES),
     ]
-    if ep_mode != "lat-stimulus":
-        files.append(case_dir / ELECTRODES)
-    return files
 
 
-def check_required_files(case_dir: Path, ep_mode: str = "lat-stimulus") -> None:
+def check_required_files(case_dir: Path) -> None:
     """Raise ``FileNotFoundError``, naming every missing one, unless every file of
     :func:`required_files` exists. Raises ``ValueError`` as :func:`required_files` does."""
     case_dir = Path(case_dir)
-    missing = [path for path in required_files(case_dir, ep_mode) if not path.exists()]
+    missing = [path for path in required_files(case_dir) if not path.exists()]
     if missing:
         listed = "\n".join(f"  {path}" for path in missing)
         raise FileNotFoundError(
@@ -300,8 +307,8 @@ def check_required_files(case_dir: Path, ep_mode: str = "lat-stimulus") -> None:
         )
 
 
-def files_sha256(case_dir: Path, ep_mode: str = "lat-stimulus") -> str:
-    """The sha256 of every file :func:`load_case` reads from ``case_dir``, by its path
+def files_sha256(case_dir: Path) -> str:
+    """The sha256 of every file :func:`load_case` requires in ``case_dir``, by its path
     relative to ``case_dir`` and its contents. A ``.bp`` path is a directory: each file
     in it counts. The files are about 10 MB, so hashing their contents is cheap, and,
     unlike their sizes and modification times, does not change when the case is copied.
@@ -309,9 +316,9 @@ def files_sha256(case_dir: Path, ep_mode: str = "lat-stimulus") -> str:
     Raises ``FileNotFoundError`` as :func:`check_required_files` does.
     """
     case_dir = Path(case_dir)
-    check_required_files(case_dir, ep_mode)
+    check_required_files(case_dir)
     digest = hashlib.sha256()
-    for path in required_files(case_dir, ep_mode):
+    for path in required_files(case_dir):
         files = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path]
         for file in files:
             digest.update(str(file.relative_to(case_dir)).encode() + b"\0")
@@ -414,10 +421,8 @@ def load_case(
     *,
     tref_scale: float = TREF_SCALE,
     comm: MPI.Intracomm = MPI.COMM_WORLD,
-    ep_mode: str = "lat-stimulus",
 ) -> Case:
-    """Load physcardems' ``rodero_05`` case from ``case_dir``, for ``Tref`` x ``tref_scale``
-    and ``ep_mode`` (``re+`` and ``re-`` require the electrode file).
+    """Load physcardems' ``rodero_05`` case from ``case_dir``, for ``Tref`` x ``tref_scale``.
 
     Raises
     ------
@@ -429,7 +434,7 @@ def load_case(
         (see :func:`_initial_states`).
     """
     case_dir = Path(case_dir)
-    check_required_files(case_dir, ep_mode)
+    check_required_files(case_dir)
     geometry_dir = case_dir / GEOMETRY_DIR
     state_dir = _steady_state_dir(case_dir)
 

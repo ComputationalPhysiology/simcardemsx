@@ -47,7 +47,8 @@ def _fake_case(folder: Path) -> Path:
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{}")
-    # the electrode file: only re+ and re- require it, but a case normally has it
+    # the electrode file: not required (only post.py's pseudo-ECG reads it), but a case
+    # normally has it
     rows = np.arange(30, dtype=float).reshape(len(case_module.ELECTRODE_ORDER), 3)
     np.savetxt(folder / case_module.ELECTRODES, rows, delimiter=",")
     return folder
@@ -432,21 +433,17 @@ def test_ep_changes_the_hash(fake_case):
     assert physics_hash(_physics(fake_case)) == hashes["re+"]
 
 
-def test_re_requires_the_electrode_file_and_hashes_it(fake_case):
+def test_the_electrode_file_is_neither_required_nor_hashed(fake_case):
+    """Durrer's anterior direction is the pulmonary-valve plug's, from the geometry, so
+    the electrodes are not physics in any mode: only ``post.py``'s pseudo-ECG reads them."""
+    modes = ("re+", "re-", "lat-stimulus")
+    before = {mode: physics_hash(_physics(fake_case, "--ep", mode)) for mode in modes}
     electrode_file = fake_case / case_module.ELECTRODES
-    before = {
-        mode: physics_hash(_physics(fake_case, "--ep", mode)) for mode in ("re+", "lat-stimulus")
-    }
     np.savetxt(electrode_file, np.ones((10, 3)), delimiter=",")
-    assert physics_hash(_physics(fake_case, "--ep", "re+")) != before["re+"]
-    assert physics_hash(_physics(fake_case, "--ep", "lat-stimulus")) == before["lat-stimulus"]
+    assert {mode: physics_hash(_physics(fake_case, "--ep", mode)) for mode in modes} == before
     electrode_file.unlink()
-    for mode in ("re+", "re-"):
-        with pytest.raises(FileNotFoundError, match=case_module.ELECTRODES):
-            _physics(fake_case, "--ep", mode)
-        with pytest.raises(FileNotFoundError, match=case_module.ELECTRODES):
-            case_module.check_required_files(fake_case, mode)
-    _physics(fake_case, "--ep", "lat-stimulus")  # not required there
+    case_module.check_required_files(fake_case)
+    assert {mode: physics_hash(_physics(fake_case, "--ep", mode)) for mode in modes} == before
 
 
 def test_default_ep_is_durrer_reaction_eikonal(fake_case):
@@ -455,7 +452,7 @@ def test_default_ep_is_durrer_reaction_eikonal(fake_case):
     assert activation["offset_ms"] == 130.0 and activation["period_ms"] == 800.0
     assert activation["endocardial_velocity_mm_per_ms"] == 2.0
     assert activation["max_height"] == 0.85
-    assert activation["anterior_point"] == "electrode V3"
+    assert activation["anterior_point"] == "pulmonary-valve plug centroid (cell tag 10)"
     cv = rodero.CV_F
     assert activation["velocities_mm_per_ms"] == [cv, cv * 2 / 3, cv / 3]
     assert {site["surface"] for site in activation["root_sites"].values()} == {"LV", "RV"}
@@ -537,6 +534,36 @@ def test_normal_fibres_is_the_cross_product_when_n0_is_missing():
     assert rodero.normal_fibres(case) is given
 
 
+def _unit_cube_case(plug_tag):
+    """A unit cube of 2 x 2 x 2 x 6 tetrahedra: the cells with their centroid at x < 0.5
+    tagged ``plug_tag``, the others myocardium (1)."""
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
+    tdim = mesh.topology.dim
+    cells = np.arange(mesh.topology.index_map(tdim).size_local, dtype=np.int32)
+    midpoints = dolfinx.mesh.compute_midpoints(mesh, tdim, cells)
+    values = np.where(midpoints[:, 0] < 0.5, plug_tag, 1).astype(np.int32)
+    cell_tags = dolfinx.mesh.meshtags(mesh, tdim, cells, values)
+    return SimpleNamespace(geometry=SimpleNamespace(mesh=mesh), cell_tags=cell_tags)
+
+
+def test_pulmonary_valve_centroid_is_the_plugs_centroid():
+    case = _unit_cube_case(case_module.PULMONARY_VALVE_TAG)
+    np.testing.assert_allclose(rodero.pulmonary_valve_centroid(case), [0.25, 0.5, 0.5])
+    with pytest.raises(ValueError, match="pulmonary-valve"):
+        rodero.pulmonary_valve_centroid(_unit_cube_case(7))
+
+
+def test_myocardium_range_leaves_out_plug_only_vertices():
+    # two tets: the first myocardium, the second a plug, with one vertex, (1, 1, 1), of
+    # its own
+    case, _, _ = _two_tetrahedra_case([1, 7])
+    W = dolfinx.fem.functionspace(case.geometry.mesh, ("Lagrange", 1))
+    values = W.tabulate_dof_coordinates().sum(axis=1)  # 3 at the plug's own vertex
+    assert rodero.myocardium_range(case, values) == pytest.approx((0.0, 1.0), abs=1e-12)
+    case, _, _ = _two_tetrahedra_case([1, 2])
+    assert rodero.myocardium_range(case, values) == pytest.approx((0.0, 3.0), abs=1e-12)
+
+
 @pytest.mark.slow
 def test_durrer_activation_times_on_a_biv(tmp_path):
     import cardiac_geometries.geometry
@@ -562,16 +589,16 @@ def test_durrer_activation_times_on_a_biv(tmp_path):
         f.x.array[:] = np.tile(direction, f.x.array.size // 3)
         return f
 
-    # the anterior direction only needs to be a point on that side of the heart
     case = SimpleNamespace(
         geometry=SimpleNamespace(mesh=mesh, facet_tags=geo.ffun, markers=geo.markers),
         cell_tags=cell_tags,
         f0=constant([1.0, 0.0, 0.0]),
         s0=constant([0.0, 1.0, 0.0]),
         n0=constant([0.0, 0.0, 1.0]),
-        electrodes={"V3": np.array([0.0, 0.1, 0.0])},
     )
-    t = rodero.durrer_activation_times(case)
+    # this mesh has no valve plugs, and the anterior direction only needs a point on that
+    # side of the heart
+    t = rodero.durrer_activation_times(case, anterior_point=np.array([0.0, 0.1, 0.0]))
     n = t.function_space.dofmap.index_map.size_local
     values = t.x.array[:n]
     assert np.all(np.isfinite(values))

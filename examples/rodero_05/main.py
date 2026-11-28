@@ -18,10 +18,11 @@ The set-up, following the run script:
   the single-cell steady state of its ToR-ORd cell type. ``--ep re+`` (the default) and
   ``re-`` are reaction-eikonal: Durrer activation times are solved on the mechanics mesh
   (:func:`durrer_activation_times`: beat's ``EndocardialActivation`` places Durrer's
-  root sites on the myocardium's LV and RV endocardium, and a volume eikonal seeded
-  with those times takes the wave through the wall at ``CV_F`` along the fibres, 2/3 of
-  it along the sheet and 1/3 along the normal), starting at ``ACTIVATION_START_MS`` =
-  130 ms, the earliest LAT of the case, and drive
+  root sites on the myocardium's LV and RV endocardium, its anterior direction towards
+  the pulmonary-valve plug, and a volume eikonal seeded with those times takes the wave
+  through the wall at ``CV_F`` along the fibres, 2/3 of it along the sheet and 1/3 along
+  the normal), starting at ``ACTIVATION_START_MS`` = 130 ms, the earliest LAT of the
+  case, and drive
   ``beat.reaction_eikonal.FootCurrentODESolver``, which fires every 800 ms (``re+`` keeps
   the monodomain PDE, ``re-`` has none). ``--ep lat-stimulus`` is physcardems' em_tref7
   set-up: each node's cell type and ``i_Stim_Start`` set to the case's LAT, so
@@ -89,12 +90,12 @@ Known differences from physcardems, kept rather than removed:
   not during the run.
 - physcardems' pulse raised on a solve that did not converge
   (``snes_error_if_not_converged``), and its cycle controller caught that and
-  retried. pulse 0.10's ``solve`` returns ``False`` instead, when the SNES converged reason is
-  not positive, and ``pulse.cycle`` retries on that. The behaviour is the same: one
+  retried. pulse 0.11.1's ``solve`` returns ``False`` instead, when the SNES converged reason
+  is not positive, and ``pulse.cycle`` retries on that. The behaviour is the same: one
   retry from the rolled-back state, with a fresh factorization.
-- pulse is 0.10 (active stress at the end of the step, controlled cavities,
-  ``pulse.cycle``), not physcardems' 0.7+26. ``pulse.cycle`` ports the part
-  of physcardems' cycle controller this run uses: not the ``ejection_pressure``
+- pulse is 0.11.1 (active stress at the end of the step, controlled cavities,
+  ``pulse.cycle``, the restart API), not physcardems' 0.7+26. ``pulse.cycle`` ports the
+  part of physcardems' cycle controller this run uses: not the ``ejection_pressure``
   valve override, the legacy filling laws or the FILLING stall counter, none of which
   em_tref7 sets or, with a prescribed inflow, reaches.
 - A restart continues ``log.csv`` and ``results.h5`` from the checkpoint; physcardems'
@@ -238,14 +239,15 @@ FOOT = ExponentialFoot()
 #: activation time of the case's LAT map (asserted in ``test_rodero_case.py``).
 ACTIVATION_START_MS = 130.0
 #: Conduction velocity along the fibres, in mm/ms; along the sheet 2/3 of it and along the
-#: sheet normal 1/3. Tuned on the case (2026-11-28) by bisection on [0.3, 1.5] (the span
-#: falls with it) until max(t_a) - min(t_a) of :func:`durrer_activation_times` was within
-#: 0.1 % of the span of the case's LAT map, 51.657 ms: 1.0711 gave 51.629 ms (0.05 %).
-#: The script is ``.scratch/showcase/probe-scripts/rodero_cv.py``.
+#: sheet normal 1/3. Tuned on the case (2026-11-28) with ``tune_cv.py``, by bisection on
+#: [0.3, 1.5] (the span falls with it) until the span of :func:`durrer_activation_times`
+#: over the myocardium's vertices (:func:`myocardium_range`) was within 0.1 % of the span
+#: of the case's LAT map over the same vertices, 51.657 ms. It stopped at 1.10625; the
+#: rounded 1.106 gives 51.623 ms (0.07 % short).
 #: This is above the 0.6-0.7 mm/ms usually quoted for myocardium along the fibres, because it
 #: absorbs the case's fast LAT map and the simplified endocardial seeding; read it as a fitted
 #: effective speed, not a tissue property.
-CV_F = 1.071
+CV_F = 1.106
 CV_SHEET_FRACTION = 2 / 3
 CV_NORMAL_FRACTION = 1 / 3
 #: Durrer's endocardial wave: its speed (mm/ms) and the height above the apex, as a
@@ -587,7 +589,9 @@ def activation_settings(ep_mode: str) -> dict[str, Any]:
             "endocardial_velocity_mm_per_ms": ENDOCARDIAL_VELOCITY,
             "max_height": ENDOCARDIAL_MAX_HEIGHT,
             "velocities_mm_per_ms": list(conduction_velocities()),
-            "anterior_point": "electrode V3",
+            "anterior_point": (
+                f"pulmonary-valve plug centroid (cell tag {case_data.PULMONARY_VALVE_TAG})"
+            ),
             "offset_ms": ACTIVATION_START_MS,
         }
     return activation
@@ -629,7 +633,7 @@ def settings(
     arguments["case_dir"] = {
         "path": str(case_dir),
         "resolved": str(case_dir.resolve()),
-        "files_sha256": files_sha256(case_dir, args.ep_mode),
+        "files_sha256": files_sha256(case_dir),
     }
     arguments["odefile"] = {"path": str(ODEFILE), "name": ODEFILE.name, "sha256": _sha256(ODEFILE)}
     result = {**arguments, **model_settings(args.tref, args.ep_mode), "solver": solver_settings()}
@@ -734,48 +738,106 @@ def normal_fibres(case: Case) -> dolfinx.fem.Function:
     return n
 
 
-def durrer_activation_times(case: Case) -> dolfinx.fem.Function:
-    """Durrer activation times on the mechanics mesh: a P1 Function in ms, from
-    :data:`ACTIVATION_START_MS`.
-
-    beat's :class:`~beat.activation_sequence.EndocardialActivation` places Durrer's root
-    sites on the LV and RV endocardium of the myocardium (:func:`myocardial_facet_tags`)
-    and spreads the wave over it at :data:`ENDOCARDIAL_VELOCITY`; a volume eikonal seeded
-    with those times (velocity :data:`CV_F` along the fibres, 2/3 of it along the sheet and
-    1/3 along the normal) takes it through the wall.
+def pulmonary_valve_centroid(case: Case) -> np.ndarray:
+    """The centroid of the pulmonary-valve plug, the cells tagged
+    :data:`~rodero_05.case.PULMONARY_VALVE_TAG`, in the mesh's coordinates (metres): the
+    integral of x over those cells divided by their volume, both summed over every process.
 
     Raises
     ------
     ValueError
-        If the case has no electrodes: the anterior direction is that of electrode V3.
+        If no cell has that tag.
     """
-    if case.electrodes is None:
-        raise ValueError(
-            f"--ep re+/re- places Durrer's root sites relative to electrode V3, and the case "
-            f"has no electrode file ({case_data.ELECTRODES})",
-        )
+    mesh = case.geometry.mesh
+    tag = case_data.PULMONARY_VALVE_TAG
+    dx = ufl.Measure("dx", domain=mesh, subdomain_data=case.cell_tags)(tag)
+    x = ufl.SpatialCoordinate(mesh)
+
+    def integral(integrand: ufl.core.expr.Expr) -> float:
+        local = dolfinx.fem.assemble_scalar(dolfinx.fem.form(integrand * dx))
+        return float(mesh.comm.allreduce(local, op=MPI.SUM))
+
+    volume = integral(dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0)))
+    if volume <= 0.0:
+        raise ValueError(f"No cell has the pulmonary-valve plug's tag {tag}")
+    return np.array([integral(x[i]) for i in range(mesh.geometry.dim)]) / volume
+
+
+def durrer_activation(
+    case: Case,
+    anterior_point: np.ndarray | None = None,
+) -> EndocardialActivation:
+    """beat's :class:`~beat.activation_sequence.EndocardialActivation` on the case:
+    Durrer's root sites on the LV and RV endocardium of the myocardium
+    (:func:`myocardial_facet_tags`), and the wave spreading over it at
+    :data:`ENDOCARDIAL_VELOCITY`.
+
+    The root sites are placed in beat's heart frame, whose anterior direction, at right
+    angles to the LV axis and the septal direction, points towards ``anterior_point``: by
+    default the centroid of the pulmonary-valve plug (:func:`pulmonary_valve_centroid`), as
+    beat's ``from_geometry`` takes the pulmonary valve for the anterior surface. On this
+    mesh the septal direction (LV to RV) points mostly forwards in the body, since the RV
+    lies in front of the LV, so a precordial electrode cannot tell the anterior wall from
+    the posterior one: electrode V3, the first choice, lies 5 degrees from the septal
+    direction, and set the anterior direction reversed, swapping the LV's anterior and
+    posterior paraseptal sites.
+    """
+    if anterior_point is None:
+        anterior_point = pulmonary_valve_centroid(case)
     markers = case.geometry.markers
-    # V3 sits in the imaged frame, not shrunk by REFERENCE_SCALE. It fixes only the
-    # anterior direction from the heart's axis, which the shrink about the centroid keeps.
-    activation = EndocardialActivation(
+    return EndocardialActivation(
         case.geometry.mesh,
         myocardial_facet_tags(case),
         lv=markers["LV"][0],
         rv=markers["RV"][0],
         epi=markers["EPI"][0],
         base=markers["BASE"][0],
-        anterior_point=case.electrodes["V3"],
+        anterior_point=anterior_point,
         conduction_velocity=beat.units.ureg.Quantity(ENDOCARDIAL_VELOCITY, "mm/ms"),
         max_height=ENDOCARDIAL_MAX_HEIGHT,
         mesh_unit="m",
     )
+
+
+def durrer_activation_times(
+    case: Case,
+    anterior_point: np.ndarray | None = None,
+) -> dolfinx.fem.Function:
+    """Durrer activation times on the mechanics mesh: a P1 Function in ms, from
+    :data:`ACTIVATION_START_MS`.
+
+    :func:`durrer_activation` (``anterior_point`` goes to it) gives the times on the
+    endocardium, and a volume eikonal seeded with them (velocity :data:`CV_F` along the
+    fibres, 2/3 of it along the sheet and 1/3 along the normal) takes the wave through the
+    wall.
+    """
     velocities = tuple(beat.units.ureg.Quantity(v, "mm/ms") for v in conduction_velocities())
-    t_a = activation.volume_activation_times(
+    t_a = durrer_activation(case, anterior_point).volume_activation_times(
         velocities,
         (case.f0, case.s0, normal_fibres(case)),
     )
     t_a.x.array[:] += ACTIVATION_START_MS
     return t_a
+
+
+def myocardium_range(case: Case, values: np.ndarray) -> tuple[float, float]:
+    """The minimum and maximum of a P1 field over the myocardium's vertices (those of the
+    cells tagged :data:`~rodero_05.case.MYOCARDIUM_TAGS`), over every process.
+
+    ``values`` has one value per P1 dof of the case's mesh, ghosts included, as
+    ``case.lat_ms`` and a P1 Function's ``x.array`` do. The vertices that only valve
+    plugs share are left out: the plugs are not tissue, and the case's LAT has both its
+    extremes in the myocardium, while the eikonal's latest time can fall in a plug.
+    """
+    mesh = case.geometry.mesh
+    V = dolfinx.fem.functionspace(mesh, EP_ODE_ELEMENT)
+    tags = case.cell_tags
+    cells = tags.indices[np.isin(tags.values, case_data.MYOCARDIUM_TAGS)]
+    dofs = np.unique(V.dofmap.list[cells].ravel())
+    local = np.asarray(values)[dofs[dofs < V.dofmap.index_map.size_local]]
+    low = float(local.min()) if local.size else np.inf
+    high = float(local.max()) if local.size else -np.inf
+    return mesh.comm.allreduce(low, op=MPI.MIN), mesh.comm.allreduce(high, op=MPI.MAX)
 
 
 def make_ep_solver(
@@ -1030,7 +1092,7 @@ def main(argv: list[str] | None = None) -> None:
     # 1. The case, the generated code, and where parameters go
     # ---------------------------------------------------------
     modules = load_ode_modules(ODEFILE, HERE / "generated_odes" / ODEFILE.stem)
-    case = load_case(args.case_dir, tref_scale=args.tref, comm=comm, ep_mode=args.ep_mode)
+    case = load_case(args.case_dir, tref_scale=args.tref, comm=comm)
     placed = composed.place(case.land, modules)
     land_placement = {half: sorted(values) for half, values in placed.items()}
     # Every run's, a restart's too: the latest run's settings win, as in the CLIs.
@@ -1074,14 +1136,16 @@ def main(argv: list[str] | None = None) -> None:
     t_a = None
     total_activation_ms: float | None = None
     if args.ep_mode != "lat-stimulus":
-        t_a = durrer_activation_times(case)
-        n_owned = t_a.function_space.dofmap.index_map.size_local
-        t_a_min = comm.allreduce(float(t_a.x.array[:n_owned].min()), op=MPI.MIN)
-        t_a_max = comm.allreduce(float(t_a.x.array[:n_owned].max()), op=MPI.MAX)
+        anterior_point = pulmonary_valve_centroid(case)
+        logger.info(
+            f"Durrer's anterior point, the pulmonary-valve plug's centroid: {anterior_point}",
+        )
+        t_a = durrer_activation_times(case, anterior_point)
+        t_a_min, t_a_max = myocardium_range(case, t_a.x.array)
         total_activation_ms = t_a_max - t_a_min
         logger.info(
-            f"Durrer activation: t_a {t_a_min:.1f} to {t_a_max:.1f} ms, total "
-            f"{total_activation_ms:.1f} ms",
+            f"Durrer activation over the myocardium: t_a {t_a_min:.1f} to {t_a_max:.1f} ms, "
+            f"total {total_activation_ms:.1f} ms",
         )
     ep_solver = make_ep_solver(case, modules.ep, placed["ep"], args.ep_mode, t_a)
     # Cycle(cycle) itself, not wrapped: the controller then checkpoints the cycle too.
