@@ -240,6 +240,9 @@ ACTIVATION_START_MS = 130.0
 #: falls with it) until max(t_a) - min(t_a) of :func:`durrer_activation_times` was within
 #: 0.1 % of the span of the case's LAT map, 51.657 ms: 1.0711 gave 51.629 ms (0.05 %).
 #: The script is ``.scratch/showcase/probe-scripts/rodero_cv.py``.
+#: This is above the 0.6-0.7 mm/ms usually quoted for myocardium along the fibres, because it
+#: absorbs the case's fast LAT map and the simplified endocardial seeding; read it as a fitted
+#: effective speed, not a tissue property.
 CV_F = 1.071
 CV_SHEET_FRACTION = 2 / 3
 CV_NORMAL_FRACTION = 1 / 3
