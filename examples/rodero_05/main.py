@@ -296,8 +296,8 @@ EPI_DAMPING = 5e3
 #: ``SETTLE_MAX_SOLVES``. The window is about one period of the slowest mode seen on the
 #: case (16 to 20 ms), so that the turning point of an oscillation, where one solve barely
 #: moves ``u``, is not taken for rest. 1e-5 of the largest displacement in a 2 ms step is
-#: tens of um/s; the case gets there in about 110 solves (17 min), and keeps settling below
-#: 1e-6.
+#: tens of um/s; the case gets there in 110 solves (11 min in the showcase run), and keeps
+#: settling below 1e-6.
 SETTLE_RTOL = 1e-5
 SETTLE_WINDOW = 10
 SETTLE_MAX_SOLVES = 500
