@@ -480,17 +480,20 @@ def _two_tetrahedra_case(cell_values):
     mesh.topology.create_connectivity(tdim, tdim - 1)
     f_to_c = mesh.topology.connectivity(tdim - 1, tdim)
     c_to_f = mesh.topology.connectivity(tdim, tdim - 1)
-    boundary = [[f for f in c_to_f.links(c) if len(f_to_c.links(f)) == 1] for c in range(2)]
+    # dolfinx nightly does not keep the input cell order: index everything by input cell
+    local = np.argsort(np.asarray(mesh.topology.original_cell_index))
+    boundary = [[f for f in c_to_f.links(local[c]) if len(f_to_c.links(f)) == 1] for c in range(2)]
     assert [len(b) for b in boundary] == [3, 3]
     facets = np.array([boundary[0][0], boundary[1][0], boundary[0][1]], dtype=np.int32)
     values = np.array([30, 30, 40], dtype=np.int32)
     order = np.argsort(facets)
     facet_tags = dolfinx.mesh.meshtags(mesh, tdim - 1, facets[order], values[order])
+    cell_order = np.argsort(local)
     cell_tags = dolfinx.mesh.meshtags(
         mesh,
         tdim,
-        np.array([0, 1], dtype=np.int32),
-        np.array(cell_values, dtype=np.int32),
+        local[cell_order].astype(np.int32),
+        np.array(cell_values, dtype=np.int32)[cell_order],
     )
     geometry = SimpleNamespace(
         mesh=mesh,
