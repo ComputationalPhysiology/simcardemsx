@@ -259,12 +259,15 @@ def _steady_state_file(state_dir: Path, celltype: int) -> Path:
     return state_dir / f"celltype{celltype}_{CELLTYPES[celltype]}.json"
 
 
-def required_files(case_dir: Path) -> list[Path]:
-    """Every file :func:`load_case` reads from ``case_dir``.
+def required_files(case_dir: Path, ep_mode: str = "lat-stimulus") -> list[Path]:
+    """Every file :func:`load_case` reads from ``case_dir``, for ``ep_mode``.
 
     The geometry's ``geometry.bp``, ``ep_node_fields.bp`` and ``markers.json``, and the
     steady state of each cell type in the one ``steady_state_pcl800_*`` directory. With
-    no such directory, the steady states' paths hold the glob pattern.
+    no such directory, the steady states' paths hold the glob pattern. For ``re+`` and
+    ``re-`` the electrode file is required too: Durrer's anterior direction is that of
+    electrode V3, so the file is part of the physics. ``lat-stimulus`` does not need it
+    (only ``post.py``'s pseudo-ECG reads it, optionally).
 
     Raises
     ------
@@ -274,19 +277,22 @@ def required_files(case_dir: Path) -> list[Path]:
     case_dir = Path(case_dir)
     geometry_dir = case_dir / GEOMETRY_DIR
     state_dir = _steady_state_dir(case_dir)
-    return [
+    files = [
         geometry_dir / "geometry.bp",
         geometry_dir / "ep_node_fields.bp",
         geometry_dir / "markers.json",
         *(_steady_state_file(state_dir, c) for c in CELLTYPES),
     ]
+    if ep_mode != "lat-stimulus":
+        files.append(case_dir / ELECTRODES)
+    return files
 
 
-def check_required_files(case_dir: Path) -> None:
+def check_required_files(case_dir: Path, ep_mode: str = "lat-stimulus") -> None:
     """Raise ``FileNotFoundError``, naming every missing one, unless every file of
     :func:`required_files` exists. Raises ``ValueError`` as :func:`required_files` does."""
     case_dir = Path(case_dir)
-    missing = [path for path in required_files(case_dir) if not path.exists()]
+    missing = [path for path in required_files(case_dir, ep_mode) if not path.exists()]
     if missing:
         listed = "\n".join(f"  {path}" for path in missing)
         raise FileNotFoundError(
@@ -294,7 +300,7 @@ def check_required_files(case_dir: Path) -> None:
         )
 
 
-def files_sha256(case_dir: Path) -> str:
+def files_sha256(case_dir: Path, ep_mode: str = "lat-stimulus") -> str:
     """The sha256 of every file :func:`load_case` reads from ``case_dir``, by its path
     relative to ``case_dir`` and its contents. A ``.bp`` path is a directory: each file
     in it counts. The files are about 10 MB, so hashing their contents is cheap, and,
@@ -303,9 +309,9 @@ def files_sha256(case_dir: Path) -> str:
     Raises ``FileNotFoundError`` as :func:`check_required_files` does.
     """
     case_dir = Path(case_dir)
-    check_required_files(case_dir)
+    check_required_files(case_dir, ep_mode)
     digest = hashlib.sha256()
-    for path in required_files(case_dir):
+    for path in required_files(case_dir, ep_mode):
         files = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path]
         for file in files:
             digest.update(str(file.relative_to(case_dir)).encode() + b"\0")
@@ -408,8 +414,10 @@ def load_case(
     *,
     tref_scale: float = TREF_SCALE,
     comm: MPI.Intracomm = MPI.COMM_WORLD,
+    ep_mode: str = "lat-stimulus",
 ) -> Case:
-    """Load physcardems' ``rodero_05`` case from ``case_dir``, for ``Tref`` x ``tref_scale``.
+    """Load physcardems' ``rodero_05`` case from ``case_dir``, for ``Tref`` x ``tref_scale``
+    and ``ep_mode`` (``re+`` and ``re-`` require the electrode file).
 
     Raises
     ------
@@ -421,7 +429,7 @@ def load_case(
         (see :func:`_initial_states`).
     """
     case_dir = Path(case_dir)
-    check_required_files(case_dir)
+    check_required_files(case_dir, ep_mode)
     geometry_dir = case_dir / GEOMETRY_DIR
     state_dir = _steady_state_dir(case_dir)
 

@@ -46,6 +46,9 @@ def _fake_case(folder: Path) -> Path:
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{}")
+    # the electrode file: only re+ and re- require it, but a case normally has it
+    rows = np.arange(30, dtype=float).reshape(len(case_module.ELECTRODE_ORDER), 3)
+    np.savetxt(folder / case_module.ELECTRODES, rows, delimiter=",")
     return folder
 
 
@@ -428,6 +431,23 @@ def test_ep_changes_the_hash(fake_case):
     assert physics_hash(_physics(fake_case)) == hashes["re+"]
 
 
+def test_re_requires_the_electrode_file_and_hashes_it(fake_case):
+    electrode_file = fake_case / case_module.ELECTRODES
+    before = {
+        mode: physics_hash(_physics(fake_case, "--ep", mode)) for mode in ("re+", "lat-stimulus")
+    }
+    np.savetxt(electrode_file, np.ones((10, 3)), delimiter=",")
+    assert physics_hash(_physics(fake_case, "--ep", "re+")) != before["re+"]
+    assert physics_hash(_physics(fake_case, "--ep", "lat-stimulus")) == before["lat-stimulus"]
+    electrode_file.unlink()
+    for mode in ("re+", "re-"):
+        with pytest.raises(FileNotFoundError, match=case_module.ELECTRODES):
+            _physics(fake_case, "--ep", mode)
+        with pytest.raises(FileNotFoundError, match=case_module.ELECTRODES):
+            case_module.check_required_files(fake_case, mode)
+    _physics(fake_case, "--ep", "lat-stimulus")  # not required there
+
+
 def test_default_ep_is_durrer_reaction_eikonal(fake_case):
     activation = _physics(fake_case)["ep"]["activation"]
     assert activation["mode"] == "re+" and activation["source"] == "durrer"
@@ -506,35 +526,14 @@ def test_normal_fibres_is_the_cross_product_when_n0_is_missing():
         f.x.array[:] = np.tile(np.array(direction) * scale, f.x.array.size // 3)
         return f
 
-    case = SimpleNamespace(f0=field([1.0, 0, 0]), s0=field([0, 1.0, 0], 1.0), n0=None)
+    case = SimpleNamespace(f0=field([1.0, 0, 0]), s0=field([0, 1.0, 0], 2.0), n0=None)
     n = rodero.normal_fibres(case)
-    np.testing.assert_allclose(n.x.array.reshape(-1, 3), [[0.0, 0.0, 1.0]] * (n.x.array.size // 3))
+    n3 = n.x.array.reshape(-1, 3)
+    np.testing.assert_allclose(np.linalg.norm(n3, axis=1), 1.0)  # s0 has length 2
+    np.testing.assert_allclose(n3, [[0.0, 0.0, 1.0]] * len(n3))
     given = field([0.0, 0.0, -1.0])
     case.n0 = given
     assert rodero.normal_fibres(case) is given
-
-
-def test_re_uses_the_given_activation_times(split_modules):
-    from beat.reaction_eikonal import FootCurrentODESolver
-
-    ep_module = split_modules["zetasplit"].ep
-    lat = np.arange(8, dtype=float) * 3.0
-    case = _tiny_case(ep_module, lat)
-    W = dolfinx.fem.functionspace(case.geometry.mesh, ("Lagrange", 1))
-    t_a = dolfinx.fem.Function(W)
-    t_a.x.array[:] = 100.0 + np.arange(t_a.x.array.size)
-    for mode in ("re+", "re-"):
-        with pytest.raises(ValueError, match="t_a"):
-            rodero.make_ep_solver(case, ep_module, {}, mode)
-    solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=t_a)
-    assert isinstance(solver.ode, FootCurrentODESolver) and solver.pde is None
-    np.testing.assert_array_equal(solver.ode._t_a, t_a.x.array)
-    assert rodero.make_ep_solver(case, ep_module, {}, "re+", t_a=t_a).pde is not None
-    # lat-stimulus: the LAT is i_Stim_Start and the plain solver is built
-    plain = rodero.make_ep_solver(case, ep_module, {}, "lat-stimulus")
-    assert not isinstance(plain.ode, FootCurrentODESolver)
-    start = plain.ode.parameters[ep_module.parameter_index("i_Stim_Start")]
-    np.testing.assert_array_equal(start, lat)
 
 
 @pytest.mark.slow
@@ -616,11 +615,15 @@ def test_re_takes_the_given_activation_time(split_modules):
     ep_module = split_modules["zetasplit"].ep
     lat = np.arange(8, dtype=float) * 3.0
     case = _tiny_case(ep_module, lat)
-    t_a = _p1(case, lat)
+    # the given times, not the case's LAT
+    t_a = _p1(case, 100.0 + lat)
+    for mode in ("re+", "re-"):
+        with pytest.raises(ValueError, match="t_a"):
+            rodero.make_ep_solver(case, ep_module, {}, mode)
     solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=t_a)
     assert isinstance(solver.ode, FootCurrentODESolver)
     assert solver.pde is None
-    np.testing.assert_array_equal(solver.ode._t_a, lat)
+    np.testing.assert_array_equal(solver.ode._t_a, 100.0 + lat)
     ode = dolfin_ode_solver(solver)
     row = ode.parameters[ep_module.parameter_index("i_Stim_Amplitude")]
     assert np.all(row == 0.0)
@@ -631,6 +634,8 @@ def test_re_takes_the_given_activation_time(split_modules):
     assert not isinstance(plain.ode, FootCurrentODESolver)
     amplitude = plain.ode.parameters[ep_module.parameter_index("i_Stim_Amplitude")]
     assert np.all(amplitude != 0.0)
+    start = plain.ode.parameters[ep_module.parameter_index("i_Stim_Start")]
+    np.testing.assert_array_equal(start, lat)
     # Every mode is built under Strang splitting, which the physics records
     for built in (solver, with_pde, plain):
         assert built.splitting == "strang"

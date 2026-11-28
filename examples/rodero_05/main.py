@@ -503,7 +503,7 @@ def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
         "ep": {
             "ode_element": list(EP_ODE_ELEMENT),
             "ode_parameters": dict(EP_ODE_PARAMETERS),
-            "per_node": "steady state, celltype and i_Stim_Start (the LAT) of the case",
+            "per_node": per_node_description(ep_mode),
             "pde_stimulus": "none",
             "activation": activation_settings(ep_mode),
             "cell_scheme": EP_SCHEME,
@@ -550,6 +550,13 @@ def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
             for name, params in case_data.cycle_parameters().items()
         },
     }
+
+
+def per_node_description(ep_mode: str) -> str:
+    """What each EP node gets from the case, for :func:`model_settings`."""
+    if ep_mode == "lat-stimulus":
+        return "steady state, celltype and i_Stim_Start (the LAT) of the case"
+    return "steady state and celltype of the case; the activation time is Durrer's, not the LAT"
 
 
 def activation_settings(ep_mode: str) -> dict[str, Any]:
@@ -612,7 +619,7 @@ def settings(
     arguments["case_dir"] = {
         "path": str(case_dir),
         "resolved": str(case_dir.resolve()),
-        "files_sha256": files_sha256(case_dir),
+        "files_sha256": files_sha256(case_dir, args.ep_mode),
     }
     arguments["odefile"] = {"path": str(ODEFILE), "name": ODEFILE.name, "sha256": _sha256(ODEFILE)}
     result = {**arguments, **model_settings(args.tref, args.ep_mode), "solver": solver_settings()}
@@ -1012,7 +1019,7 @@ def main(argv: list[str] | None = None) -> None:
     # 1. The case, the generated code, and where parameters go
     # ---------------------------------------------------------
     modules = load_ode_modules(ODEFILE, HERE / "generated_odes" / ODEFILE.stem)
-    case = load_case(args.case_dir, tref_scale=args.tref, comm=comm)
+    case = load_case(args.case_dir, tref_scale=args.tref, comm=comm, ep_mode=args.ep_mode)
     placed = composed.place(case.land, modules)
     land_placement = {half: sorted(values) for half, values in placed.items()}
     # Every run's, a restart's too: the latest run's settings win, as in the CLIs.
