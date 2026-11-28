@@ -1,9 +1,9 @@
 {
   "provenance": {
-    "git_commit": "06609d88f8c6a693daa9d627c3cd6b58e8bef86a",
+    "git_commit": "cb35eeb116d606e0b1fd23e9f49f66fa7855a86a",
     "git_dirty": false,
     "versions": {
-      "simcardemsx": "0.1.0",
+      "simcardemsx": "0.3.0",
       "fenics-dolfinx": "0.11.0.post0",
       "fenicsx-pulse": "0.11.1",
       "fenicsx-beat": "0.15.0",
@@ -14,7 +14,7 @@
       "petsc4py": "3.25.1"
     },
     "n_ranks": 1,
-    "utc": "2026-11-28T16:33:36.835695+00:00"
+    "utc": "2026-11-28T19:37:25.217869+00:00"
   },
   "runs": {
     "rodero_05": {
@@ -26,13 +26,13 @@
       "save_every_ep": 1.0,
       "checkpoint_every": 50.0,
       "restart": false,
-      "overwrite": false,
+      "overwrite": true,
       "dt_mech": 2.0,
       "dt_ep": 0.05,
       "case_dir": {
         "path": "third-party/physcardems/cases/rodero_05",
         "resolved": "third-party/physcardems/cases/rodero_05",
-        "files_sha256": "b5b2ab7032d12f0641e8175af23fc3c9dd9152a24f0f99249b874a8d37394325"
+        "files_sha256": "146a888427e674e506268ee836979b80179e3416a1aba62ba91c483d463ff464"
       },
       "odefile": {
         "path": "examples/odefiles/ToRORd_dynCl_endo_zetasplit.ode",
@@ -135,11 +135,11 @@
           "endocardial_velocity_mm_per_ms": 2.0,
           "max_height": 0.85,
           "velocities_mm_per_ms": [
-            1.071,
-            0.714,
-            0.357
+            1.106,
+            0.7373333333333334,
+            0.3686666666666667
           ],
-          "anterior_point": "electrode V3",
+          "anterior_point": "pulmonary-valve plug centroid (cell tag 10)",
           "offset_ms": 130.0,
           "foot": {
             "A": 0.91,
@@ -346,10 +346,10 @@
       },
       "history": [
         {
-          "git_commit": "06609d88f8c6a693daa9d627c3cd6b58e8bef86a",
+          "git_commit": "cb35eeb116d606e0b1fd23e9f49f66fa7855a86a",
           "git_dirty": false,
           "versions": {
-            "simcardemsx": "0.1.0",
+            "simcardemsx": "0.3.0",
             "fenics-dolfinx": "0.11.0.post0",
             "fenicsx-pulse": "0.11.1",
             "fenicsx-beat": "0.15.0",
@@ -360,7 +360,7 @@
             "petsc4py": "3.25.1"
           },
           "n_ranks": 1,
-          "utc": "2026-11-28T14:31:03.783570+00:00"
+          "utc": "2026-11-28T18:05:13.529898+00:00"
         }
       ]
     }
@@ -373,5 +373,5 @@
     "--media-dir",
     "media"
   ],
-  "date": "2026-11-28T16:33:44+00:00"
+  "date": "2026-11-28T19:37:28+00:00"
 }

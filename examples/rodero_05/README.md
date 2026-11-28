@@ -23,25 +23,26 @@ Durrer's; `--ep lat-stimulus` reproduces em_tref7's. The module docstring of
 ![The heart through the beat, coloured by the transmembrane potential](media/rodero_heart.gif)
 
 One 800 ms beat of the default run (`--ep re+`, Durrer activation, `Tref` 7), computed
-locally on commit `06609d8` (clean tree; `media/provenance.json` records it and the
+locally on commit `cb35eeb` (clean tree; `media/provenance.json` records it and the
 drawing's), not by CI. The command was
 
 ```bash
 cd examples/rodero_05
-python3 main.py --output-dir output/showcase
+python3 main.py --output-dir output/showcase --overwrite
 python3 post.py --output-dir output/showcase --media --media-dir media
 ```
 
 - It reached `t_end` and Newton converged at every one of the 400 steps (2 to 5
-  iterations, mean 3.2); 9 steps needed one retry with a fresh preconditioner. det F
+  iterations, mean 3.2); 8 steps needed one retry with a fresh preconditioner. det F
   stayed positive (minimum 0.53).
-- Durrer activation takes 51.6 ms to cover the myocardium, which matches the total
-  span of the case's local activation-time map (51.7 ms), starting at 130 ms.
+- Durrer activation takes 51.6 ms to cover the myocardium, starting at 130 ms, which
+  matches the span of the case's local activation-time map over the same vertices
+  (51.7 ms).
 - Both ventricles went through the five phases in order. LV: end-diastolic volume
-  100.2 mL, end-systolic 64.0 mL, ejection fraction 36 %, peak pressure 97 mmHg. RV:
-  69.7 mL, 59.0 mL, 15 %, peak 26 mmHg.
-- The run took 7181 s (2 h) on one core, 6197 s of it in mechanics and 726 s in the cell
-  models (`timings.json`).
+  100.2 mL, end-systolic 64.0 mL, ejection fraction 36 %, peak pressure 98 mmHg. RV:
+  69.7 mL, 59.0 mL, 15 %, peak 25 mmHg.
+- The run took 5423 s (1.5 h) on one core, 4701 s of it in mechanics and 544 s in the
+  cell models (`timings.json`).
 
 ![Pressure-volume loops](media/rodero_pv_loops.png)
 
@@ -100,7 +101,7 @@ physcardems, by default `third-party/physcardems/cases/rodero_05`.
 ```bash
 cd examples/rodero_05
 python3 main.py --t-end 20               # a quick check
-python3 main.py                          # one beat, 800 ms; about 2 hours on one core
+python3 main.py                          # one beat, 800 ms; 1.5 to 2 hours on one core
 python3 post.py --output-dir output
 ```
 
