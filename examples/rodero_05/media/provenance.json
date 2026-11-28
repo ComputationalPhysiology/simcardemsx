@@ -1,6 +1,6 @@
 {
   "provenance": {
-    "git_commit": "cb35eeb116d606e0b1fd23e9f49f66fa7855a86a",
+    "git_commit": "365719deba801d4dfe06aa796cd05e3d424a94e2",
     "git_dirty": false,
     "versions": {
       "simcardemsx": "0.3.0",
@@ -14,7 +14,7 @@
       "petsc4py": "3.25.1"
     },
     "n_ranks": 1,
-    "utc": "2026-11-28T19:37:25.217869+00:00"
+    "utc": "2026-11-28T20:38:21.894529+00:00"
   },
   "runs": {
     "rodero_05": {
@@ -373,5 +373,5 @@
     "--media-dir",
     "media"
   ],
-  "date": "2026-11-28T19:37:28+00:00"
+  "date": "2026-11-28T20:38:25+00:00"
 }
