@@ -62,6 +62,13 @@ python3 post.py --output-dir output/showcase --media --media-dir media
 - **Mechanics**: `pulse.DynamicProblem` with a 2 ms step, Holzapfel-Ogden (three times
   stiffer in the plugs), slightly compressible and viscous, with an epicardial spring
   and damper. `Cycle` runs the cycle controller as the controller's mechanics driver.
+- **Start**: the heart is settled at zero cavity pressure before the cycle starts. With
+  `Tref` 7 the contraction model holds about 15 kPa of tension at resting calcium (in
+  endocardial cells; Land's own balance, not a transient), so the unloaded heart is not
+  at rest. `settle_at_rest` repeats the solve at rest, with EP and the contraction
+  states frozen, until ten solves in a row each move the heart by at most 1e-5 of its
+  largest displacement. em_tref7 makes one solve at rest instead, after which the
+  heart contracts against that tension for about 10 ms before the preload refills it.
 
 ## Reaction-eikonal EP
 
