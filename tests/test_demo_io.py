@@ -326,3 +326,63 @@ def test_write_media_provenance_records_the_drawing_provenance_it_is_given(tmp_p
     )
     assert data["provenance"] == drawn
     assert {"git_commit", "git_dirty", "versions"} <= set(demo_io.drawing_provenance())
+
+
+def test_animate_clip_removes_the_half_the_normal_points_to(tmp_path, monkeypatch):
+    pyvista = pytest.importorskip("pyvista")
+    pytest.importorskip("imageio")
+    mesh = _cube()
+    drawn = []
+    original = pyvista.Plotter.add_mesh
+
+    def spy(self, surface, *args, **kwargs):
+        drawn.append(surface.copy())
+        return original(self, surface, *args, **kwargs)
+
+    monkeypatch.setattr(pyvista.Plotter, "add_mesh", spy)
+    x = mesh.geometry.x
+    for name, clip in (("full", None), ("cut", ((1.0, 0.0, 0.0), (0.4, 0.5, 0.5)))):
+        out = demo_io.animate(
+            tmp_path / f"{name}.gif",
+            [mesh],
+            lambda i: [(None, x[:, 0].copy() + i)],
+            2,
+            titles=["t"],
+            scalar="x",
+            clim=(0.0, 3.0),
+            clip=clip,
+        )
+        assert out is not None and out.exists()
+    full, cut = drawn
+    assert cut.n_cells < full.n_cells
+    assert cut.bounds[1] <= 0.5 + 1e-12  # whole cells: at most to the end of the cell cut
+    assert cut.bounds[1] < full.bounds[1]
+    # the cut face is drawn: points on the plane's side of the kept half
+    assert np.isclose(cut.points[:, 0], cut.bounds[1]).sum() > 4
+
+
+def test_animate_view_up_is_the_cameras_up(tmp_path, monkeypatch):
+    pyvista = pytest.importorskip("pyvista")
+    pytest.importorskip("imageio")
+    mesh = _cube()
+    n = dolfinx.fem.functionspace(mesh, ("P", 1)).dofmap.index_map.size_local
+    ups = []
+    original = pyvista.Plotter.write_frame
+
+    def spy(self):
+        ups.append(np.array(self.camera.up))
+        return original(self)
+
+    monkeypatch.setattr(pyvista.Plotter, "write_frame", spy)
+    demo_io.animate(
+        tmp_path / "m.gif",
+        [mesh],
+        lambda i: [(None, np.zeros(n))],
+        1,
+        titles=["t"],
+        scalar="x",
+        clim=(0.0, 1.0),
+        view_direction=(1.0, 0.0, 0.0),
+        view_up=(0.0, 1.0, 0.0),
+    )
+    assert np.allclose(ups[0], (0.0, 1.0, 0.0), atol=1e-6)

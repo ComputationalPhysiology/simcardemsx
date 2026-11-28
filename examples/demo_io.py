@@ -499,6 +499,8 @@ def animate(
     caption: Callable[[int], str] | None = None,
     zoom_out: float = 1.0,
     view_direction: Sequence[float] | np.ndarray | None = None,
+    view_up: Sequence[float] | np.ndarray | None = None,
+    clip: tuple[Sequence[float] | np.ndarray, Sequence[float] | np.ndarray] | None = None,
 ) -> Path | None:
     """Write a GIF at ``path``: one subplot per mesh, off screen, ``n_frames`` frames.
 
@@ -514,7 +516,12 @@ def animate(
     on frame ``i`` (in the last subplot). ``zoom_out`` scales the camera's distance, for
     narrow subplots. ``view_direction``, if given, is the direction from the mesh's centre
     to the camera (default ``(-0.6, -1.0, 0.8)``, not normalized, since only its direction
-    is used), for every subplot; the view up is +z.
+    is used), for every subplot. ``view_up`` is the camera's up vector (default +z).
+    ``clip``, if given, is a plane ``(normal, origin)`` through which each mesh is cut
+    before its surface is extracted: the half the normal points to is removed, so a camera
+    on that side (``view_direction`` = the normal) looks at the cut face. The cut keeps
+    whole cells (``crinkle``), so the points are still a subset of the P1 dofs and the
+    clipped surface is warped and coloured exactly as the unclipped one.
     """
     if size[0] > MAX_GIF_WIDTH:
         raise ValueError(f"a GIF is at most {MAX_GIF_WIDTH} px wide, not {size[0]}")
@@ -537,12 +544,24 @@ def animate(
         plotter.subplot(0, i)
         space = dolfinx.fem.functionspace(mesh, ("P", 1))
         grid = pyvista.UnstructuredGrid(*dolfinx.plot.vtk_mesh(cast(Any, space)))
-        boundary = grid.extract_surface(
-            pass_pointid=True,
-            pass_cellid=False,
-            algorithm="dataset_surface",
-        )
-        dofs = np.asarray(boundary["vtkOriginalPointIds"])
+        if clip is not None:
+            grid.point_data["dof"] = np.arange(grid.n_points)
+            normal, origin = (np.asarray(v, dtype=float) for v in clip)
+            # invert=True keeps the side opposite the normal; crinkle keeps whole cells
+            cut = grid.clip(normal=normal, origin=origin, invert=True, crinkle=True)
+            boundary = cut.extract_surface(
+                pass_pointid=False,
+                pass_cellid=False,
+                algorithm="dataset_surface",
+            )
+            dofs = np.asarray(boundary["dof"]).astype(int)
+        else:
+            boundary = grid.extract_surface(
+                pass_pointid=True,
+                pass_cellid=False,
+                algorithm="dataset_surface",
+            )
+            dofs = np.asarray(boundary["vtkOriginalPointIds"])
         boundary[scalar] = np.zeros(len(dofs))
         actor = plotter.add_mesh(
             boundary,
@@ -560,7 +579,7 @@ def animate(
         plotter.camera_position = [
             tuple(centre + zoom_out * diagonal * direction),
             tuple(centre),
-            (0.0, 0.0, 1.0),
+            (0.0, 0.0, 1.0) if view_up is None else tuple(float(v) for v in view_up),
         ]
         surfaces.append((boundary, dofs, np.array(grid.points)))
     plotter.link_views()

@@ -22,7 +22,7 @@ Durrer's; `--ep lat-stimulus` reproduces em_tref7's. The module docstring of
 
 ![The heart through the beat, coloured by the transmembrane potential](media/rodero_heart.gif)
 
-One 800 ms beat of the default run (`--ep re+`, Durrer activation, `Tref` 7), computed
+The heart is drawn base up, apex down, cut along the long axis through both ventricles and seen from the anterior side. One 800 ms beat of the default run (`--ep re+`, Durrer activation, `Tref` 7), computed
 locally on commit `cb35eeb` (clean tree; `media/provenance.json` records it and the
 drawing's), not by CI. The command was
 

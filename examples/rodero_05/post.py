@@ -70,6 +70,7 @@ import beat
 import beat.ecg
 import dolfinx
 import numpy as np
+from beat.activation_sequence import HeartFrame
 from pulse.cycle import Phase
 
 from simcardemsx.results import CsvLog, read_resolved_settings, read_results
@@ -448,13 +449,14 @@ def write_fields_and_traces(
 
 
 def plot_ecg(rows: Sequence[Mapping[str, float]], path: Path) -> None:
-    """The twelve leads over time, in physcardems' 3 x 4 layout, on one shared scale so
-    their amplitudes compare. Uses matplotlib's ``Figure`` API, with no pyplot."""
+    """The twelve leads over time, in physcardems' 3 x 4 layout, each on its own y-axis
+    (a shared scale flattens the small leads), with a shared time
+    axis. Uses matplotlib's ``Figure`` API, with no pyplot."""
     from matplotlib.figure import Figure
 
     t = np.array([row["t_ms"] for row in rows])
     fig = Figure(figsize=(12.0, 6.5), layout="constrained")
-    axes = fig.subplots(3, 4, sharex=True, sharey=True)
+    axes = fig.subplots(3, 4, sharex=True, sharey=False)
     for r, leads in enumerate(ECG_LAYOUT):
         for c, lead in enumerate(leads):
             ax = axes[r, c]
@@ -468,10 +470,38 @@ def plot_ecg(rows: Sequence[Mapping[str, float]], path: Path) -> None:
             for side in ("left", "bottom"):
                 ax.spines[side].set_color(INK_SECONDARY)
             ax.tick_params(colors=INK_SECONDARY, labelcolor=INK_SECONDARY, labelsize=8)
+            if c == 0:
+                ax.set_ylabel("potential (scaled)", color=INK_SECONDARY, fontsize=8)
             if r == len(ECG_LAYOUT) - 1:
                 ax.set_xlabel("t (ms)", color=INK_SECONDARY)
     fig.suptitle("Pseudo-ECG (G = I, sigma_b = 1)", x=0.0, ha="left", fontsize=11, color=INK)
     fig.savefig(path, dpi=150)
+
+
+def heart_view(
+    case: Case,
+    rodero: Any,
+) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray]]:
+    """The media's camera: ``(view_direction, view_up, clip)`` from beat's heart frame (built
+    as ``main.durrer_activation`` builds it, with the pulmonary-valve plug as the anterior
+    point). The view up is the long axis, apex to base, so the base is up; the cut plane
+    contains the long axis and the septal direction, through the LV centre, and removes the
+    anterior half, which the camera looks from, onto the cut face."""
+    markers = case.geometry.markers
+    frame = HeartFrame.from_facet_tags(
+        case.geometry.mesh,
+        rodero.myocardial_facet_tags(case),
+        lv=markers["LV"][0],
+        rv=markers["RV"][0],
+        epi=markers["EPI"][0],
+        base=markers["BASE"][0],
+        anterior_point=rodero.pulmonary_valve_centroid(case),
+    )
+    up = np.asarray(frame.long_axis, dtype=float)
+    if float(up @ (frame.base_center - frame.apex)) < 0.0:  # apex to base
+        up = -up
+    anterior = np.asarray(frame.anterior, dtype=float)
+    return anterior, up, (anterior, np.asarray(frame.lv_center, dtype=float))
 
 
 def write_media(
@@ -481,11 +511,14 @@ def write_media(
     output_dir: Path,
     command: Sequence[str],
     view_direction: np.ndarray | None = None,
+    view_up: np.ndarray | None = None,
+    clip: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> None:
     """Write ``rodero_heart.gif``, ``rodero_pv_loops.png``, ``rodero_ecg.png`` and
     ``provenance.json`` into ``media_dir``: the heart warped by ``u``, coloured by ``v``,
     from at most :data:`MAX_FRAMES` of ``frames`` (strided), seen from ``view_direction``
-    (from the mesh's centre to the camera), and copies of the run's two figures in
+    (from the mesh's centre to the camera) with ``view_up`` up, cut by the plane ``clip``
+    (normal, origin) when given (:func:`demo_io.animate`), and copies of the run's two figures in
     ``output_dir/post``."""
     if not media_available():
         return
@@ -504,6 +537,8 @@ def write_media(
         clim=V_RANGE,
         caption=lambda i: f"t = {shown[i][0]:.0f} ms",
         view_direction=view_direction,
+        view_up=view_up,
+        clip=clip,
     )
     media_dir.mkdir(parents=True, exist_ok=True)
     for name in ("pv_loops", "ecg"):
@@ -593,11 +628,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.media:
         command = [Path(sys.argv[0]).name, *(sys.argv[1:] if argv is None else argv)]
         media_dir = folder / "media" if args.media_dir is None else args.media_dir
-        # The mesh centre to the V3 electrode: only a direction, so the 0.9 shrink and the
-        # imaged frame do not matter.
-        centre = case.geometry.mesh.geometry.x.mean(axis=0)
-        view = electrodes(case_dir)["V3"] - centre
-        write_media(media_dir, case.geometry.mesh, frames, folder, command, view)
+        view, up, clip = heart_view(case, rodero)
+        write_media(media_dir, case.geometry.mesh, frames, folder, command, view, up, clip)
 
 
 if __name__ == "__main__":

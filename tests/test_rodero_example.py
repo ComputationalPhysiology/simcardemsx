@@ -818,3 +818,23 @@ def test_media_strides_to_at_most_100_frames(tmp_path, monkeypatch):
     )
     post.write_media(media, mesh, frames, run, ["post.py"], view_direction=None)
     assert shown == [84]  # a stride of 3 over 250 frames
+
+
+def test_plot_ecg_gives_every_lead_its_own_y_axis(tmp_path):
+    pytest.importorskip("matplotlib")
+    leads = [lead for row in post.ECG_LAYOUT for lead in row]
+    rows = [
+        {"t_ms": float(i), **{lead: (k + 1) * float(i) for k, lead in enumerate(leads)}}
+        for i in range(5)
+    ]
+    captured = []
+    from matplotlib.figure import Figure
+
+    original = Figure.savefig
+    Figure.savefig = lambda self, *a, **k: captured.append(self)  # type: ignore[method-assign]
+    try:
+        post.plot_ecg(rows, tmp_path / "ecg.png")
+    finally:
+        Figure.savefig = original  # type: ignore[method-assign]
+    tops = [ax.get_ylim()[1] for ax in captured[0].axes]
+    assert len(set(round(t, 6) for t in tops)) == len(tops)
