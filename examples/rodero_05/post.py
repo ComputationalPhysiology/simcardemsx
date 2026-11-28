@@ -478,6 +478,17 @@ def plot_ecg(rows: Sequence[Mapping[str, float]], path: Path) -> None:
     fig.savefig(path, dpi=150)
 
 
+#: A vertical colour bar at the right edge, clear of the heart.
+SCALAR_BAR = {
+    "vertical": True,
+    "position_x": 0.86,
+    "position_y": 0.15,
+    "width": 0.08,
+    "height": 0.7,
+    "n_labels": 5,
+}
+
+
 def heart_view(
     case: Case,
     rodero: Any,

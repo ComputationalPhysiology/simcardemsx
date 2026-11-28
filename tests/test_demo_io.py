@@ -386,3 +386,32 @@ def test_animate_view_up_is_the_cameras_up(tmp_path, monkeypatch):
         view_up=(0.0, 1.0, 0.0),
     )
     assert np.allclose(ups[0], (0.0, 1.0, 0.0), atol=1e-6)
+
+
+def test_animate_scalar_bar_overrides_the_defaults(tmp_path, monkeypatch):
+    pyvista = pytest.importorskip("pyvista")
+    pytest.importorskip("imageio")
+    mesh = _cube()
+    n = dolfinx.fem.functionspace(mesh, ("P", 1)).dofmap.index_map.size_local
+    seen = []
+    original = pyvista.plotting.scalar_bars.ScalarBars.add_scalar_bar
+
+    def spy(self, *args, **kwargs):
+        seen.append(kwargs)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(pyvista.plotting.scalar_bars.ScalarBars, "add_scalar_bar", spy)
+    for bar in (None, {"vertical": True, "position_x": 0.86}):
+        demo_io.animate(
+            tmp_path / "m.gif",
+            [mesh],
+            lambda i: [(None, np.zeros(n))],
+            1,
+            titles=["t"],
+            scalar="x",
+            clim=(0.0, 1.0),
+            scalar_bar=bar,
+        )
+    assert seen[0]["vertical"] is False and seen[0]["position_x"] == 0.3
+    assert seen[1]["vertical"] is True and seen[1]["position_x"] == 0.86
+    assert seen[1]["width"] == 0.4  # the rest keeps its default

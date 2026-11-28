@@ -501,6 +501,7 @@ def animate(
     view_direction: Sequence[float] | np.ndarray | None = None,
     view_up: Sequence[float] | np.ndarray | None = None,
     clip: tuple[Sequence[float] | np.ndarray, Sequence[float] | np.ndarray] | None = None,
+    scalar_bar: Mapping[str, Any] | None = None,
 ) -> Path | None:
     """Write a GIF at ``path``: one subplot per mesh, off screen, ``n_frames`` frames.
 
@@ -584,19 +585,21 @@ def animate(
         surfaces.append((boundary, dofs, np.array(grid.points)))
     plotter.link_views()
     assert actor is not None
-    plotter.scalar_bars.add_scalar_bar(
-        title=scalar,
-        mapper=actor.mapper,
-        vertical=False,
-        n_labels=5 if len(meshes) == 1 else 3,
-        fmt="%.3g",
-        position_x=0.3,
-        position_y=0.02,
-        width=0.4,
-        height=0.06,
-        title_font_size=12,
-        label_font_size=10,
-    )
+    bar: dict[str, Any] = {
+        "title": scalar,
+        "mapper": actor.mapper,
+        "vertical": False,
+        "n_labels": 5 if len(meshes) == 1 else 3,
+        "fmt": "%.3g",
+        "position_x": 0.3,
+        "position_y": 0.02,
+        "width": 0.4,
+        "height": 0.06,
+        "title_font_size": 12,
+        "label_font_size": 10,
+    }
+    bar.update(scalar_bar or {})
+    plotter.scalar_bars.add_scalar_bar(**bar)
     path.parent.mkdir(parents=True, exist_ok=True)
     plotter.open_gif(str(path), fps=fps)
     try:
