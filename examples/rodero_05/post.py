@@ -40,6 +40,18 @@ replacing it whole:
 :func:`summarise` and :func:`plot` live here, and ``main.py`` imports them, so this
 module imports ``main`` only inside the functions that use it. Without matplotlib the
 plots are skipped, with a warning, and the rest is written. Serial only.
+
+``summary.json`` also reports ``ep``, the run's ``--ep`` mode, and, for ``re+``/``re-``,
+``total_activation_ms``, both from ``run.json``.
+
+With ``--media``, also, into ``<output-dir>/media/`` (or ``--media-dir``), outside
+``post/``: ``rodero_heart.gif`` (the heart warped by ``u``, coloured by ``v`` from -90 to
+40 mV, one frame per time ``u`` was saved, strided to at most 100, with ``v`` the last
+one saved at or before that time, which is the same time with the default save
+intervals; the camera is fixed, on the side of the case's electrode V3 as seen from the
+mesh's centre, the anterior side, with +z up), ``rodero_pv_loops.png`` and
+``rodero_ecg.png`` (copies of ``post/``'s ``pv_loops.png`` and ``ecg.png``), and
+``provenance.json``. Without pyvista or imageio they are skipped, with a warning.
 """
 
 import argparse
@@ -70,14 +82,21 @@ from demo_io import (  # noqa: E402
     INK,
     INK_SECONDARY,
     SERIES,
+    animate,
+    drawing_provenance,
+    media_available,
     plots_available,
     result_functions,
+    write_media_provenance,
     write_p1_fields,
 )
 
 from rodero_05.case import CELLTYPES, Case, electrodes, load_case  # noqa: E402
 
 CHAMBERS = ("LV", "RV")
+MAX_FRAMES = 100
+#: The GIF's colour range for ``v`` (mV).
+V_RANGE = (-90.0, 40.0)
 
 #: ``active_stats.csv``'s columns.
 ACTIVE_STATS_FIELDS = (
@@ -151,16 +170,23 @@ def summarise(
     failure: str | None,
     land_placement: Mapping[str, list[str]],
     t_end_ms: float,
+    *,
+    ep: str | None = None,
+    total_activation_ms: float | None = None,
 ) -> dict[str, Any]:
     """The acceptance numbers of the run so far, from ``log.csv``'s columns alone;
-    ``t_end_ms`` is where it is to end, in whole steps.
+    ``t_end_ms`` is where it is to end, in whole steps. ``ep`` is the run's ``--ep``
+    mode and ``total_activation_ms`` the span of its activation times (``re+``/``re-``);
+    both are ``run.json``'s, ``ep`` is reported always and the span when given.
 
     Row 0 is the unloaded solve, and every later row a step. ``pulse.cycle`` retries a
     failed solve at most once, so a step's first solve (``first_*``) and last solve are
     all of its solves.
     """
     t = columns["t_ms"]
-    summary: dict[str, Any] = {"t_end_ms": float(t[-1]), "failure": failure}
+    summary: dict[str, Any] = {"t_end_ms": float(t[-1]), "failure": failure, "ep": ep}
+    if total_activation_ms is not None:
+        summary["total_activation_ms"] = total_activation_ms
     five_phases = [p.name for p in Phase]
     for c in CHAMBERS:
         P = columns[f"P_{c}_kPa"]
@@ -376,13 +402,16 @@ def write_fields_and_traces(
     case_dir: Path,
     functions: Mapping[str, dolfinx.fem.Function],
     saved: Mapping[str, Mapping[float, np.ndarray]],
+    frames: list[tuple[float, np.ndarray, np.ndarray]] | None = None,
 ) -> tuple[list[dict[str, float]], list[dict[str, float]]]:
     """Write ``fields.bp``, ``active_stats.csv`` and ``ecg.csv`` into ``post_dir``, and
     return the rows of the last two.
 
     ``functions`` are :func:`demo_io.result_functions`'s, on ``case``'s mesh, and
     ``saved`` their values by name and time, as
-    :func:`~simcardemsx.results.read_results` returns them.
+    :func:`~simcardemsx.results.read_results` returns them. If ``frames`` is a list,
+    ``(t, u, v)`` is appended to it at every time ``u`` was saved: the P1 values of ``u``
+    (shape ``(num_vertices, 3)``) and of ``v`` (the last one saved at or before ``t``).
     """
     lmbda, tension, v = (functions[name] for name in ("lmbda", "tension_kPa", "v"))
     stats = ActiveStats(case, lmbda.function_space)
@@ -395,6 +424,8 @@ def write_fields_and_traces(
             stats_rows.append(stats.row(t, lmbda, tension))
         if t in saved["v"]:
             ecg_rows.append(ecg.row(t))
+        if frames is not None and t in saved["u"]:
+            frames.append((t, p1["u"].x.array.reshape(-1, 3).copy(), p1["v"].x.array.copy()))
 
     write_p1_fields(
         post_dir / "fields.bp",
@@ -441,6 +472,45 @@ def plot_ecg(rows: Sequence[Mapping[str, float]], path: Path) -> None:
     fig.savefig(path, dpi=150)
 
 
+def write_media(
+    media_dir: Path,
+    mesh: dolfinx.mesh.Mesh,
+    frames: Sequence[tuple[float, np.ndarray, np.ndarray]],
+    output_dir: Path,
+    command: Sequence[str],
+    view_direction: np.ndarray | None = None,
+) -> None:
+    """Write ``rodero_heart.gif``, ``rodero_pv_loops.png``, ``rodero_ecg.png`` and
+    ``provenance.json`` into ``media_dir``: the heart warped by ``u``, coloured by ``v``,
+    from at most :data:`MAX_FRAMES` of ``frames`` (strided), seen from ``view_direction``
+    (from the mesh's centre to the camera), and copies of the run's two figures in
+    ``output_dir/post``."""
+    if not media_available():
+        return
+    if not frames:
+        raise SystemExit("--media needs u saved at some time: the run saved none")
+    drawn = drawing_provenance()  # before the GIF, which would make the tree dirty itself
+    step = -(-len(frames) // MAX_FRAMES)
+    shown = list(frames[::step])
+    animate(
+        media_dir / "rodero_heart.gif",
+        [mesh],
+        lambda i: [shown[i][1:]],
+        len(shown),
+        titles=["rodero_05, warped by u, coloured by v"],
+        scalar="v [mV]",
+        clim=V_RANGE,
+        caption=lambda i: f"t = {shown[i][0]:.0f} ms",
+        view_direction=view_direction,
+    )
+    media_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("pv_loops", "ecg"):
+        source = output_dir / "post" / f"{name}.png"
+        if source.exists():
+            shutil.copyfile(source, media_dir / f"rodero_{name}.png")
+    write_media_provenance(media_dir, {"rodero_05": output_dir}, command, drawn=drawn)
+
+
 def run_failure(run: Mapping[str, Any] | None) -> str | None:
     """The summary's ``failure``, from ``run.json`` (``None`` if there is none): its
     ``failure``, or, while its ``status`` is still ``running``, a note that the run did
@@ -462,6 +532,17 @@ def main(argv: list[str] | None = None) -> None:
         required=True,
         help="The run's output folder (main.py's --output-dir).",
     )
+    parser.add_argument(
+        "--media",
+        action="store_true",
+        help="Also write this run's GIF, figures and provenance.json into --media-dir.",
+    )
+    parser.add_argument(
+        "--media-dir",
+        type=Path,
+        default=None,
+        help="Where --media writes (default: <output-dir>/media).",
+    )
     args = parser.parse_args(argv)
     if MPI.COMM_WORLD.size > 1:
         raise SystemExit("post.py runs in serial only")
@@ -472,7 +553,8 @@ def main(argv: list[str] | None = None) -> None:
     settings = read_resolved_settings(folder / "config.resolved.toml")
     columns = read_columns(folder / "log.csv")
     run = folder / "run.json"
-    failure = run_failure(json.loads(run.read_text()) if run.exists() else None)
+    run_record = json.loads(run.read_text()) if run.exists() else None
+    failure = run_failure(run_record)
     case_dir = Path(settings["case_dir"]["resolved"])
     try:
         case = load_case(case_dir, tref_scale=settings["tref"])
@@ -490,12 +572,30 @@ def main(argv: list[str] | None = None) -> None:
         failure,
         settings["land_placement"],
         t_end_ms=round(settings["t_end"] / dt) * dt,
+        ep=(run_record or {}).get("ep"),
+        total_activation_ms=(run_record or {}).get("total_activation_ms"),
     )
     (post_dir / "summary.json").write_text(json.dumps(summary, indent=2))
-    _, ecg_rows = write_fields_and_traces(post_dir, case, case_dir, functions, saved)
+    frames: list[tuple[float, np.ndarray, np.ndarray]] = []
+    _, ecg_rows = write_fields_and_traces(
+        post_dir,
+        case,
+        case_dir,
+        functions,
+        saved,
+        frames if args.media else None,
+    )
     if plots_available():
         plot(columns, summary, post_dir / "pv_loops.png")
         plot_ecg(ecg_rows, post_dir / "ecg.png")
+    if args.media:
+        command = [Path(sys.argv[0]).name, *(sys.argv[1:] if argv is None else argv)]
+        media_dir = folder / "media" if args.media_dir is None else args.media_dir
+        # The mesh centre to the V3 electrode: only a direction, so the 0.9 shrink and the
+        # imaged frame do not matter.
+        centre = case.geometry.mesh.geometry.x.mean(axis=0)
+        view = electrodes(case_dir)["V3"] - centre
+        write_media(media_dir, case.geometry.mesh, frames, folder, command, view)
 
 
 if __name__ == "__main__":

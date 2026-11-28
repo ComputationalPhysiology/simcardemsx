@@ -9,6 +9,7 @@ refusals are checked with the builders replaced by ones that fail if called.
 
 import dataclasses
 import importlib
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -685,3 +686,108 @@ def test_the_ep_physics_holds_no_none(fake_case):
             yield path
 
     assert list(walk(_physics(fake_case)["ep"], "ep")) == []
+
+
+# ---------------------------------------------------------------------------
+# post.py: the activation time and --media
+# ---------------------------------------------------------------------------
+
+
+def test_summarise_reports_the_ep_mode_and_the_activation_time(synthetic_log):
+    columns = post.read_columns(synthetic_log)
+    plain = post.summarise(columns, None, {}, t_end_ms=10.0)
+    assert plain["ep"] is None
+    assert "total_activation_ms" not in plain
+    summary = post.summarise(
+        columns,
+        None,
+        {},
+        t_end_ms=10.0,
+        ep="re+",
+        total_activation_ms=81.5,
+    )
+    assert summary["ep"] == "re+"
+    assert summary["total_activation_ms"] == 81.5
+    lat = post.summarise(columns, None, {}, t_end_ms=10.0, ep="lat-stimulus")
+    assert lat["ep"] == "lat-stimulus"
+    assert "total_activation_ms" not in lat
+
+
+def _tiny_frames(n=3):
+    from mpi4py import MPI
+
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
+    n_vertices = mesh.geometry.x.shape[0]
+    rng = np.random.default_rng(0)
+    frames = [
+        (2.0 * i, 0.01 * i * rng.random((n_vertices, 3)), -90.0 + 130.0 * rng.random(n_vertices))
+        for i in range(n)
+    ]
+    return mesh, frames
+
+
+def _run_folder(tmp_path):
+    run = tmp_path / "run"
+    (run / "post").mkdir(parents=True)
+    (run / "config.resolved.toml").write_text('ep_mode = "re+"\n')
+    (run / "post" / "pv_loops.png").write_bytes(b"pv")
+    (run / "post" / "ecg.png").write_bytes(b"ecg")
+    return run
+
+
+def test_media_skip_without_pyvista(tmp_path, monkeypatch):
+    mesh, frames = _tiny_frames()
+    run, media = _run_folder(tmp_path), tmp_path / "media"
+    monkeypatch.setitem(sys.modules, "pyvista", None)
+    with pytest.warns(UserWarning, match="pyvista is not available: the media are skipped"):
+        post.write_media(media, mesh, frames, run, ["post.py", "--media"], view_direction=None)
+    assert not (media / "rodero_heart.gif").exists()
+    assert not media.exists()
+
+
+def test_media_writes_the_gif_the_copies_and_the_provenance(tmp_path, monkeypatch):
+    pytest.importorskip("pyvista")
+    imageio = pytest.importorskip("imageio")
+    mesh, frames = _tiny_frames(5)
+    run, media = _run_folder(tmp_path), tmp_path / "media"
+    seen = []
+
+    def drawing_provenance():
+        seen.append(sorted(p.name for p in media.glob("*")) if media.exists() else [])
+        return {"git_commit": "abc123", "git_dirty": False}
+
+    monkeypatch.setattr(post, "drawing_provenance", drawing_provenance)
+    post.write_media(
+        media,
+        mesh,
+        frames,
+        run,
+        ["post.py", "--media"],
+        view_direction=np.array([1.0, 0.0, 0.0]),
+    )
+    assert seen == [[]]
+    gif = media / "rodero_heart.gif"
+    assert gif.stat().st_size <= 2_000_000
+    shape = imageio.v3.improps(gif).shape
+    assert shape[0] == 5
+    assert shape[2] <= 640
+    assert (media / "rodero_pv_loops.png").read_bytes() == b"pv"
+    assert (media / "rodero_ecg.png").read_bytes() == b"ecg"
+    data = json.loads((media / "provenance.json").read_text())
+    assert data["provenance"]["git_commit"] == "abc123"
+    assert "rodero_05" in data["runs"]
+
+
+def test_media_strides_to_at_most_100_frames(tmp_path, monkeypatch):
+    mesh, frames = _tiny_frames(1)
+    frames = frames * 250
+    run, media = _run_folder(tmp_path), tmp_path / "media"
+    shown = []
+    monkeypatch.setattr(post, "media_available", lambda: True)
+    monkeypatch.setattr(
+        post,
+        "animate",
+        lambda path, meshes, frame, n, **kw: shown.append(n),
+    )
+    post.write_media(media, mesh, frames, run, ["post.py"], view_direction=None)
+    assert shown == [84]  # a stride of 3 over 250 frames

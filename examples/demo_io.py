@@ -498,6 +498,7 @@ def animate(
     size: tuple[int, int] = (640, 360),
     caption: Callable[[int], str] | None = None,
     zoom_out: float = 1.0,
+    view_direction: Sequence[float] | np.ndarray | None = None,
 ) -> Path | None:
     """Write a GIF at ``path``: one subplot per mesh, off screen, ``n_frames`` frames.
 
@@ -511,7 +512,9 @@ def animate(
     is missing. ``size`` is the window in pixels, whose width is at most 640; the
     function warns if the file exceeds 2 MB. ``caption(i)``, if given, is drawn top right
     on frame ``i`` (in the last subplot). ``zoom_out`` scales the camera's distance, for
-    narrow subplots.
+    narrow subplots. ``view_direction``, if given, is the direction from the mesh's centre
+    to the camera (default ``(-0.6, -1.0, 0.8)``, not normalized, since only its direction
+    is used), for every subplot; the view up is +z.
     """
     if size[0] > MAX_GIF_WIDTH:
         raise ValueError(f"a GIF is at most {MAX_GIF_WIDTH} px wide, not {size[0]}")
@@ -552,8 +555,10 @@ def animate(
         plotter.add_text(title, font_size=9)
         lo, hi = np.array(grid.bounds[::2]), np.array(grid.bounds[1::2])
         centre, diagonal = (lo + hi) / 2, float(np.linalg.norm(hi - lo))
+        direction = np.array([-0.6, -1.0, 0.8] if view_direction is None else view_direction)
+        direction = direction / np.linalg.norm(direction) * np.linalg.norm([-0.6, -1.0, 0.8])
         plotter.camera_position = [
-            tuple(centre + zoom_out * diagonal * np.array([-0.6, -1.0, 0.8])),
+            tuple(centre + zoom_out * diagonal * direction),
             tuple(centre),
             (0.0, 0.0, 1.0),
         ]
