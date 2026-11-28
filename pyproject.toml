@@ -33,7 +33,9 @@ dependencies = [
     # 0.11.0 is the first release with beat.reaction_eikonal.
     # 0.13.0 adds FootCurrentODESolver(period=...), which the BiV and rodero_05 R-E options use.
     # 0.14.0 makes Strang splitting the default; simcardemsx passes splitting="strang" explicitly.
-    "fenicsx-beat>=0.14.0",
+    # 0.15.0 adds Source(t0=<P1 Function>) and EndocardialActivation.volume_activation_times,
+    # which rodero_05's Durrer activation uses.
+    "fenicsx-beat>=0.15.0",
     # crossbridge backs the Ca_i-split activation backend and is imported at
     # package import time via simcardemsx.backends. 0.3.3 is the first release whose
     # RDQ20MF can take a step longer than its 25 us RU step (gate X2), and 0.3.4 the

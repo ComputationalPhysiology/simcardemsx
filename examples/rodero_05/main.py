@@ -15,11 +15,20 @@ physcardems' own case directory (``--case-dir``).
 The set-up, following the run script:
 
 - **EP** on P1 over the whole mesh: the zeta split's EP half, each node starting from
-  the single-cell steady state of its ToR-ORd cell type, with its cell type and its
-  ``i_Stim_Start`` set to the case's activation time, so ToR-ORd's own stimulus
-  activates the tissue (no PDE stimulus); Niederer's conductivities and chi, C_m = 1
-  uF/cm^2; 0.05 ms steps, under Strang splitting with the cells stepped by gotranx's
-  second-order ``rush_larsen_2`` (beat 0.14's defaults; not the run script's, below).
+  the single-cell steady state of its ToR-ORd cell type. ``--ep re+`` (the default) and
+  ``re-`` are reaction-eikonal: Durrer activation times are solved on the mechanics mesh
+  (:func:`durrer_activation_times`: beat's ``EndocardialActivation`` places Durrer's
+  root sites on the myocardium's LV and RV endocardium, and a volume eikonal seeded
+  with those times takes the wave through the wall at ``CV_F`` along the fibres, 2/3 of
+  it along the sheet and 1/3 along the normal), starting at ``ACTIVATION_START_MS`` =
+  130 ms, the earliest LAT of the case, and drive
+  ``beat.reaction_eikonal.FootCurrentODESolver``, which fires every 800 ms (``re+`` keeps
+  the monodomain PDE, ``re-`` has none). ``--ep lat-stimulus`` is physcardems' em_tref7
+  set-up: each node's cell type and ``i_Stim_Start`` set to the case's LAT, so
+  ToR-ORd's own stimulus activates the tissue (no PDE stimulus). Niederer's
+  conductivities and chi, C_m = 1 uF/cm^2; 0.05 ms steps, under Strang splitting with the
+  cells stepped by gotranx's second-order ``rush_larsen_2`` (beat 0.14's defaults; not the
+  run script's, below).
 - **Parameters**: every Land parameter goes to each half of the split that declares
   it, and ``PCa_b`` x 2 to the EP half (:func:`odefiles.composed.place`).
 - **Activation**: ``GeneratedActivation``, monolithic, its states on quadrature of
@@ -169,6 +178,7 @@ import dolfinx
 import numpy as np
 import pulse
 import ufl
+from beat.activation_sequence import DURRER_ROOT_SITES, EndocardialActivation
 from beat.reaction_eikonal import ExponentialFoot, FootCurrentODESolver
 from pulse.cycle import CycleController, Phase
 
@@ -221,6 +231,20 @@ U_SPACE = "P_2"
 EP_ODE_PARAMETERS = {"i_Stim_Period": PCL_MS, "lmbda": 1.0, "dLambda": 0.0}
 #: The foot current of --ep re+/re-, for the hash and the run alike.
 FOOT = ExponentialFoot()
+
+#: --ep re+/re-: the Durrer activation times start here, in ms: the earliest local
+#: activation time of the case's LAT map (asserted in ``test_rodero_case.py``).
+ACTIVATION_START_MS = 130.0
+#: Conduction velocity along the fibres, in mm/ms (a first value, tuned so that the
+#: activation spans that of the case's LAT map); along the sheet 2/3 of it and along the
+#: sheet normal 1/3.
+CV_F = 0.6
+CV_SHEET_FRACTION = 2 / 3
+CV_NORMAL_FRACTION = 1 / 3
+#: Durrer's endocardial wave: its speed (mm/ms) and the height above the apex, as a
+#: fraction of the apex-base distance, below which the endocardium is seeded.
+ENDOCARDIAL_VELOCITY = 2.0
+ENDOCARDIAL_MAX_HEIGHT = 0.85
 
 #: Holzapfel-Ogden, moduli in kPa and exponents dimensionless (run script, line 68).
 MATERIAL_PARAMS = {
@@ -318,10 +342,11 @@ NOT_PHYSICS = (
 )
 
 
-#: EP: ``lat-stimulus``, ToR-ORd's own stimulus at each node's local activation time
-#: (physcardems); ``re+`` and ``re-``, reaction-eikonal EP with the case's LAT as the
-#: activation time, with (``re+``) or without (``re-``) the monodomain PDE.
-EP_MODES = ("lat-stimulus", "re+", "re-")
+#: EP: ``re+`` and ``re-``, reaction-eikonal EP with Durrer activation times solved on the
+#: mechanics mesh, with (``re+``) or without (``re-``) the monodomain PDE;
+#: ``lat-stimulus``, ToR-ORd's own stimulus at each node's local activation time of the case
+#: (physcardems' em_tref7).
+EP_MODES = ("re+", "re-", "lat-stimulus")
 # beat's operator splitting between the PDE and the cells, read by make_ep_solver and recorded
 # in the physics.
 EP_SPLITTING: Literal["godunov", "strang"] = "strang"
@@ -350,11 +375,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--ep",
         dest="ep_mode",
         choices=EP_MODES,
-        default="lat-stimulus",
-        help="EP model (default: %(default)s: ToR-ORd's stimulus fires at each node's LAT). "
-        "re+ and re-: reaction-eikonal, the case's LAT map as the activation time (no "
-        "eikonal solve), re-firing every pacing period, with (re+) or without (re-) the "
-        "monodomain PDE. The choice is physics.",
+        default="re+",
+        help="EP model (default: %(default)s). re+ and re-: reaction-eikonal, with Durrer "
+        "activation times from beat's EndocardialActivation, solved on the mechanics mesh, "
+        "re-firing every pacing period, with (re+) or without (re-) the monodomain PDE. "
+        "lat-stimulus: physcardems' em_tref7, ToR-ORd's stimulus at each node's LAT of the "
+        "case. The choice is physics.",
     )
     parser.add_argument(
         "--t-end",
@@ -436,7 +462,7 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def model_settings(tref: float, ep_mode: str = "lat-stimulus") -> dict[str, Any]:
+def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
     """The model as the run reads it, as plain values: the time steps; what ``case.py``
     copies from physcardems (where the files are, the cell types, tags, valve-plug
     stiffness, reference scaling, pacing period, Land parameters and their calibration,
@@ -479,13 +505,7 @@ def model_settings(tref: float, ep_mode: str = "lat-stimulus") -> dict[str, Any]
             "ode_parameters": dict(EP_ODE_PARAMETERS),
             "per_node": "steady state, celltype and i_Stim_Start (the LAT) of the case",
             "pde_stimulus": "none",
-            # --ep re+, re-: the case's LAT map is the activation time t_a, every period.
-            "activation": {
-                "mode": ep_mode,
-                "t_a": "case LAT",
-                "foot": dataclasses.asdict(FOOT),
-                "period_ms": PCL_MS,
-            },
+            "activation": activation_settings(ep_mode),
             "cell_scheme": EP_SCHEME,
             "splitting": EP_SPLITTING,
             "conductivities": {
@@ -530,6 +550,35 @@ def model_settings(tref: float, ep_mode: str = "lat-stimulus") -> dict[str, Any]
             for name, params in case_data.cycle_parameters().items()
         },
     }
+
+
+def activation_settings(ep_mode: str) -> dict[str, Any]:
+    """``ep.activation`` of :func:`model_settings`: where the activation time comes from,
+    and for Durrer (``re+``, ``re-``) every setting that goes into it. No value is
+    ``None`` (the hash would not move with it)."""
+    activation: dict[str, Any] = {
+        "mode": ep_mode,
+        "source": "case LAT" if ep_mode == "lat-stimulus" else "durrer",
+        "foot": dataclasses.asdict(FOOT),
+        "period_ms": PCL_MS,
+    }
+    if ep_mode != "lat-stimulus":
+        activation |= {
+            "root_sites": {
+                name: dataclasses.asdict(site) for name, site in DURRER_ROOT_SITES.items()
+            },
+            "endocardial_velocity_mm_per_ms": ENDOCARDIAL_VELOCITY,
+            "max_height": ENDOCARDIAL_MAX_HEIGHT,
+            "velocities_mm_per_ms": list(conduction_velocities()),
+            "anterior_point": "electrode V3",
+            "offset_ms": ACTIVATION_START_MS,
+        }
+    return activation
+
+
+def conduction_velocities() -> tuple[float, float, float]:
+    """The myocardial velocities along the fibre, sheet and sheet normal, in mm/ms."""
+    return (CV_F, CV_F * CV_SHEET_FRACTION, CV_F * CV_NORMAL_FRACTION)
 
 
 def solver_settings() -> dict[str, Any]:
@@ -626,11 +675,98 @@ def check_mechanics_initial_states(
     return defaults
 
 
+def myocardial_facet_tags(case: Case) -> dolfinx.mesh.MeshTags:
+    """The case's facet tags without the LV and RV facets of the valve plugs.
+
+    The cavities are closed by plugs (cell tags other than ``MYOCARDIUM_TAGS``), so the
+    endocardial wave must start on the myocardium's endocardium only. Every other facet
+    (EPI, BASE, ...) is kept.
+    """
+    mesh = case.geometry.mesh
+    tdim = mesh.topology.dim
+    markers = case.geometry.markers
+    endocardium = [markers[name][0] for name in ("LV", "RV")]
+    tags = case.geometry.facet_tags
+    assert tags is not None
+    mesh.topology.create_connectivity(tdim - 1, tdim)
+    f_to_c = mesh.topology.connectivity(tdim - 1, tdim)
+    # cells without a tag count as plugs: no endocardial wave starts in an untagged cell
+    cell_values = np.zeros(
+        mesh.topology.index_map(tdim).size_local + mesh.topology.index_map(tdim).num_ghosts,
+        dtype=np.int32,
+    )
+    cell_values[case.cell_tags.indices] = case.cell_tags.values
+    keep = np.ones(len(tags.indices), dtype=np.bool_)
+    for i, (facet, value) in enumerate(zip(tags.indices, tags.values)):
+        if value in endocardium:
+            cells = f_to_c.links(facet)
+            keep[i] = bool(np.all(np.isin(cell_values[cells], case_data.MYOCARDIUM_TAGS)))
+    return dolfinx.mesh.meshtags(mesh, tdim - 1, tags.indices[keep], tags.values[keep])
+
+
+def normal_fibres(case: Case) -> dolfinx.fem.Function:
+    """The sheet normal: the case's ``n0``, or ``f0 x s0``, normalised, on the DG0 space of
+    ``f0``."""
+    if case.n0 is not None:
+        return case.n0
+    n = dolfinx.fem.Function(case.f0.function_space, name="n0")
+    f0 = case.f0.x.array.reshape(-1, 3)
+    s0 = case.s0.x.array.reshape(-1, 3)
+    cross = np.cross(f0, s0)
+    n.x.array[:] = (cross / np.linalg.norm(cross, axis=1, keepdims=True)).reshape(-1)
+    return n
+
+
+def durrer_activation_times(case: Case) -> dolfinx.fem.Function:
+    """Durrer activation times on the mechanics mesh: a P1 Function in ms, from
+    :data:`ACTIVATION_START_MS`.
+
+    beat's :class:`~beat.activation_sequence.EndocardialActivation` places Durrer's root
+    sites on the LV and RV endocardium of the myocardium (:func:`myocardial_facet_tags`)
+    and spreads the wave over it at :data:`ENDOCARDIAL_VELOCITY`; a volume eikonal seeded
+    with those times (velocity :data:`CV_F` along the fibres, 2/3 of it along the sheet and
+    1/3 along the normal) takes it through the wall.
+
+    Raises
+    ------
+    ValueError
+        If the case has no electrodes: the anterior direction is that of electrode V3.
+    """
+    if case.electrodes is None:
+        raise ValueError(
+            f"--ep re+/re- places Durrer's root sites relative to electrode V3, and the case "
+            f"has no electrode file ({case_data.ELECTRODES})",
+        )
+    markers = case.geometry.markers
+    # V3 sits in the imaged frame, not shrunk by REFERENCE_SCALE. It fixes only the
+    # anterior direction from the heart's axis, which the shrink about the centroid keeps.
+    activation = EndocardialActivation(
+        case.geometry.mesh,
+        myocardial_facet_tags(case),
+        lv=markers["LV"][0],
+        rv=markers["RV"][0],
+        epi=markers["EPI"][0],
+        base=markers["BASE"][0],
+        anterior_point=case.electrodes["V3"],
+        conduction_velocity=beat.units.ureg.Quantity(ENDOCARDIAL_VELOCITY, "mm/ms"),
+        max_height=ENDOCARDIAL_MAX_HEIGHT,
+        mesh_unit="m",
+    )
+    velocities = tuple(beat.units.ureg.Quantity(v, "mm/ms") for v in conduction_velocities())
+    t_a = activation.volume_activation_times(
+        velocities,
+        (case.f0, case.s0, normal_fibres(case)),
+    )
+    t_a.x.array[:] += ACTIVATION_START_MS
+    return t_a
+
+
 def make_ep_solver(
     case: Case,
     ep_module,
     ep_land: dict[str, float],
-    ep: str = "lat-stimulus",
+    ep: str = "re+",
+    t_a: dolfinx.fem.Function | None = None,
 ) -> beat.SplittingSolver:
     """beat's monodomain on the case's mesh, P1, no PDE stimulus (run script, lines 201-258).
 
@@ -641,11 +777,19 @@ def make_ep_solver(
 
     ``ep`` ``re+`` and ``re-`` keep that set-up but set ``i_Stim_Amplitude`` to 0 and wrap
     the ODE solver in :class:`beat.reaction_eikonal.FootCurrentODESolver`, whose
-    activation time ``t_a`` is the case's LAT (a P1 Function on the EP ODE space), firing
-    again every ``PCL_MS``. ``re-`` has no PDE.
+    activation time is the given ``t_a`` (a P1 Function on the EP ODE space, in ms; see
+    :func:`durrer_activation_times`), firing again every ``PCL_MS``. ``re-`` has no PDE.
+    ``lat-stimulus`` does not use ``t_a``.
+
+    Raises
+    ------
+    ValueError
+        For an unknown ``ep``, or ``re+``/``re-`` without ``t_a``.
     """
     if ep not in EP_MODES:
         raise ValueError(f"ep must be one of {EP_MODES}, not {ep!r}")
+    if ep != "lat-stimulus" and t_a is None:
+        raise ValueError(f"--ep {ep} needs the activation times t_a, and none was given")
     mesh = case.geometry.mesh
     W = dolfinx.fem.functionspace(mesh, EP_ODE_ELEMENT)
     num_points = W.dofmap.index_map.size_local + W.dofmap.index_map.num_ghosts
@@ -699,9 +843,7 @@ def make_ep_solver(
     )
     if ep == "lat-stimulus":
         return beat.SplittingSolver(pde=pde, ode=ode, splitting=EP_SPLITTING)
-    # The ODE space's dofs are the case's per-node order, as for i_Stim_Start above.
-    t_a = dolfinx.fem.Function(W, name="t_a")
-    t_a.x.array[:] = case.lat_ms
+    assert t_a is not None
     foot_ode = FootCurrentODESolver(ode, t_a, foot=FOOT, period=PCL_MS)
     return beat.SplittingSolver(
         pde=pde if ep == "re+" else None,
@@ -911,7 +1053,19 @@ def main(argv: list[str] | None = None) -> None:
         {"LV": case.lv, "RV": case.rv},
         preconditioner_lag=PRECONDITIONER_LAG,
     )
-    ep_solver = make_ep_solver(case, modules.ep, placed["ep"], args.ep_mode)
+    t_a = None
+    total_activation_ms: float | None = None
+    if args.ep_mode != "lat-stimulus":
+        t_a = durrer_activation_times(case)
+        n_owned = t_a.function_space.dofmap.index_map.size_local
+        t_a_min = comm.allreduce(float(t_a.x.array[:n_owned].min()), op=MPI.MIN)
+        t_a_max = comm.allreduce(float(t_a.x.array[:n_owned].max()), op=MPI.MAX)
+        total_activation_ms = t_a_max - t_a_min
+        logger.info(
+            f"Durrer activation: t_a {t_a_min:.1f} to {t_a_max:.1f} ms, total "
+            f"{total_activation_ms:.1f} ms",
+        )
+    ep_solver = make_ep_solver(case, modules.ep, placed["ep"], args.ep_mode, t_a)
     # Cycle(cycle) itself, not wrapped: the controller then checkpoints the cycle too.
     controller = SimulationController(Cycle(cycle), ep_solver, backend, modules, DT_MECH, DT_EP)
 
@@ -1020,6 +1174,8 @@ def main(argv: list[str] | None = None) -> None:
     def write_initial() -> None:
         save_ep(controller.t)
         results.write(controller.t, mechanics_fields)
+        if t_a is not None:
+            results.write(controller.t, {"activation_time": t_a})
         record(controller.t, unloaded, 0, time.perf_counter() - start)
 
     # A refused or failed restore leaves the folder as it was, apart from
@@ -1031,7 +1187,11 @@ def main(argv: list[str] | None = None) -> None:
             log,
             results,
             restart=args.restart,
-            result_names=[*EP_RESULTS, *MECHANICS_RESULTS],
+            result_names=[
+                *EP_RESULTS,
+                *MECHANICS_RESULTS,
+                *([] if t_a is None else ["activation_time"]),
+            ],
             write_initial=write_initial,
         ),
     )
@@ -1075,6 +1235,11 @@ def main(argv: list[str] | None = None) -> None:
                 "restart": extra["restart"],
                 "status": status,
                 "ep": args.ep_mode,
+                **(
+                    {}
+                    if total_activation_ms is None
+                    else {"total_activation_ms": total_activation_ms}
+                ),
                 "failure": failure,
                 "t_fail_ms": t_fail,
                 "reached_t_end": reached,

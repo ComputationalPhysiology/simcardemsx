@@ -162,6 +162,12 @@ class Case:
         Factors on other cell-model parameters, by name (:data:`EP_SCALES`).
     lv, rv:
         Each ventricle's five-phase cycle, in SI.
+    cell_tags:
+        The cell tags of the geometry (myocardium :data:`MYOCARDIUM_TAGS`, valve plugs the
+        others).
+    electrodes:
+        The pseudo-ECG's electrodes by name, in metres, or ``None`` if the case has no
+        electrode file (it is not a required file; Durrer activation needs it, for V3).
     """
 
     geometry: pulse.HeartGeometry
@@ -177,6 +183,8 @@ class Case:
     ep_scales: dict[str, float]
     lv: CycleParams
     rv: CycleParams
+    cell_tags: dolfinx.mesh.MeshTags
+    electrodes: dict[str, np.ndarray] | None = None
 
 
 def land_parameters(tref_scale: float = TREF_SCALE) -> dict[str, float]:
@@ -456,4 +464,6 @@ def load_case(
         ep_scales=ep_scales,
         lv=cycles["LV"],
         rv=cycles["RV"],
+        cell_tags=geo.cfun,
+        electrodes=electrodes(case_dir) if (case_dir / ELECTRODES).exists() else None,
     )

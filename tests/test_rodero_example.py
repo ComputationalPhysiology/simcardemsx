@@ -420,10 +420,163 @@ def test_a_point_between_endo_and_mid_is_never_epi():
 
 
 def test_ep_changes_the_hash(fake_case):
-    assert physics_hash(_physics(fake_case, "--ep", "re-")) != physics_hash(_physics(fake_case))
-    assert physics_hash(_physics(fake_case, "--ep", "re+")) != physics_hash(
-        _physics(fake_case, "--ep", "re-"),
+    hashes = {
+        mode: physics_hash(_physics(fake_case, "--ep", mode))
+        for mode in ("re+", "re-", "lat-stimulus")
+    }
+    assert len(set(hashes.values())) == 3
+    assert physics_hash(_physics(fake_case)) == hashes["re+"]
+
+
+def test_default_ep_is_durrer_reaction_eikonal(fake_case):
+    activation = _physics(fake_case)["ep"]["activation"]
+    assert activation["mode"] == "re+" and activation["source"] == "durrer"
+    assert activation["offset_ms"] == 130.0 and activation["period_ms"] == 800.0
+    assert activation["endocardial_velocity_mm_per_ms"] == 2.0
+    assert activation["max_height"] == 0.85
+    assert activation["anterior_point"] == "electrode V3"
+    cv = rodero.CV_F
+    assert activation["velocities_mm_per_ms"] == [cv, cv * 2 / 3, cv / 3]
+    assert {site["surface"] for site in activation["root_sites"].values()} == {"LV", "RV"}
+    lat = _physics(fake_case, "--ep", "lat-stimulus")["ep"]["activation"]
+    assert lat["source"] == "case LAT"
+
+
+def _two_tetrahedra_case(cell_values):
+    """Two tets sharing a face; one boundary facet of each tagged LV (30), another
+    boundary facet of the first tagged EPI (40)."""
+    import basix.ufl
+
+    x = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]], dtype=float)
+    element = basix.ufl.element("Lagrange", "tetrahedron", 1, shape=(3,))
+    import ufl
+
+    mesh = dolfinx.mesh.create_mesh(
+        MPI.COMM_SELF,
+        np.array([[0, 1, 2, 3], [1, 2, 3, 4]]),
+        ufl.Mesh(element),
+        x,
     )
+    tdim = mesh.topology.dim
+    mesh.topology.create_connectivity(tdim - 1, tdim)
+    mesh.topology.create_connectivity(tdim, tdim - 1)
+    f_to_c = mesh.topology.connectivity(tdim - 1, tdim)
+    c_to_f = mesh.topology.connectivity(tdim, tdim - 1)
+    boundary = [[f for f in c_to_f.links(c) if len(f_to_c.links(f)) == 1] for c in range(2)]
+    assert [len(b) for b in boundary] == [3, 3]
+    facets = np.array([boundary[0][0], boundary[1][0], boundary[0][1]], dtype=np.int32)
+    values = np.array([30, 30, 40], dtype=np.int32)
+    order = np.argsort(facets)
+    facet_tags = dolfinx.mesh.meshtags(mesh, tdim - 1, facets[order], values[order])
+    cell_tags = dolfinx.mesh.meshtags(
+        mesh,
+        tdim,
+        np.array([0, 1], dtype=np.int32),
+        np.array(cell_values, dtype=np.int32),
+    )
+    geometry = SimpleNamespace(
+        mesh=mesh,
+        facet_tags=facet_tags,
+        markers={"LV": (30, 2), "RV": (20, 2), "EPI": (40, 2), "BASE": (10, 2)},
+    )
+    return SimpleNamespace(geometry=geometry, cell_tags=cell_tags), facets, boundary
+
+
+def test_myocardial_facet_tags_drop_plug_facets():
+    case, facets, boundary = _two_tetrahedra_case([1, 7])
+    tags = rodero.myocardial_facet_tags(case)
+    kept = dict(zip(tags.indices.tolist(), tags.values.tolist()))
+    # the LV facet of the plug cell (second) is gone, its myocardium one and the EPI
+    # facet stay
+    assert kept == {int(boundary[0][0]): 30, int(boundary[0][1]): 40}
+    assert tags.dim == case.geometry.facet_tags.dim
+    # the input is untouched
+    assert len(case.geometry.facet_tags.indices) == 3
+    # an all-myocardium case keeps everything
+    case, _, _ = _two_tetrahedra_case([1, 2])
+    assert len(rodero.myocardial_facet_tags(case).indices) == 3
+
+
+def test_normal_fibres_is_the_cross_product_when_n0_is_missing():
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
+    V = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
+
+    def field(direction, scale=1.0):
+        f = dolfinx.fem.Function(V)
+        f.x.array[:] = np.tile(np.array(direction) * scale, f.x.array.size // 3)
+        return f
+
+    case = SimpleNamespace(f0=field([1.0, 0, 0]), s0=field([0, 1.0, 0], 1.0), n0=None)
+    n = rodero.normal_fibres(case)
+    np.testing.assert_allclose(n.x.array.reshape(-1, 3), [[0.0, 0.0, 1.0]] * (n.x.array.size // 3))
+    given = field([0.0, 0.0, -1.0])
+    case.n0 = given
+    assert rodero.normal_fibres(case) is given
+
+
+def test_re_uses_the_given_activation_times(split_modules):
+    from beat.reaction_eikonal import FootCurrentODESolver
+
+    ep_module = split_modules["zetasplit"].ep
+    lat = np.arange(8, dtype=float) * 3.0
+    case = _tiny_case(ep_module, lat)
+    W = dolfinx.fem.functionspace(case.geometry.mesh, ("Lagrange", 1))
+    t_a = dolfinx.fem.Function(W)
+    t_a.x.array[:] = 100.0 + np.arange(t_a.x.array.size)
+    for mode in ("re+", "re-"):
+        with pytest.raises(ValueError, match="t_a"):
+            rodero.make_ep_solver(case, ep_module, {}, mode)
+    solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=t_a)
+    assert isinstance(solver.ode, FootCurrentODESolver) and solver.pde is None
+    np.testing.assert_array_equal(solver.ode._t_a, t_a.x.array)
+    assert rodero.make_ep_solver(case, ep_module, {}, "re+", t_a=t_a).pde is not None
+    # lat-stimulus: the LAT is i_Stim_Start and the plain solver is built
+    plain = rodero.make_ep_solver(case, ep_module, {}, "lat-stimulus")
+    assert not isinstance(plain.ode, FootCurrentODESolver)
+    start = plain.ode.parameters[ep_module.parameter_index("i_Stim_Start")]
+    np.testing.assert_array_equal(start, lat)
+
+
+@pytest.mark.slow
+def test_durrer_activation_times_on_a_biv(tmp_path):
+    import cardiac_geometries.geometry
+    import cardiac_geometries.mesh
+
+    comm = MPI.COMM_WORLD
+    folder = comm.bcast(str(tmp_path) if comm.rank == 0 else None, root=0)
+    cardiac_geometries.mesh.biv_ellipsoid(comm=comm, outdir=folder, char_length=0.5)
+    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=folder)
+    mesh = geo.mesh
+    mesh.geometry.x[:] *= 1e-2  # cm -> m
+    cells = mesh.topology.index_map(3).size_local + mesh.topology.index_map(3).num_ghosts
+    cell_tags = dolfinx.mesh.meshtags(
+        mesh,
+        3,
+        np.arange(cells, dtype=np.int32),
+        np.ones(cells, dtype=np.int32),
+    )
+    V = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
+
+    def constant(direction):
+        f = dolfinx.fem.Function(V)
+        f.x.array[:] = np.tile(direction, f.x.array.size // 3)
+        return f
+
+    # the anterior direction only needs to be a point on that side of the heart
+    case = SimpleNamespace(
+        geometry=SimpleNamespace(mesh=mesh, facet_tags=geo.ffun, markers=geo.markers),
+        cell_tags=cell_tags,
+        f0=constant([1.0, 0.0, 0.0]),
+        s0=constant([0.0, 1.0, 0.0]),
+        n0=constant([0.0, 0.0, 1.0]),
+        electrodes={"V3": np.array([0.0, 0.1, 0.0])},
+    )
+    t = rodero.durrer_activation_times(case)
+    n = t.function_space.dofmap.index_map.size_local
+    values = t.x.array[:n]
+    assert np.all(np.isfinite(values))
+    # the global minimum, not this rank's
+    assert comm.allreduce(float(values.min()), op=MPI.MIN) == pytest.approx(130.0, abs=1e-9)
 
 
 def _tiny_case(ep_module, lat):
@@ -448,7 +601,14 @@ def _tiny_case(ep_module, lat):
     )
 
 
-def test_re_takes_the_lat_as_activation_time(split_modules):
+def _p1(case, values):
+    W = dolfinx.fem.functionspace(case.geometry.mesh, ("Lagrange", 1))
+    f = dolfinx.fem.Function(W)
+    f.x.array[:] = values
+    return f
+
+
+def test_re_takes_the_given_activation_time(split_modules):
     from beat.reaction_eikonal import FootCurrentODESolver
 
     from simcardemsx.controller import dolfin_ode_solver
@@ -456,7 +616,8 @@ def test_re_takes_the_lat_as_activation_time(split_modules):
     ep_module = split_modules["zetasplit"].ep
     lat = np.arange(8, dtype=float) * 3.0
     case = _tiny_case(ep_module, lat)
-    solver = rodero.make_ep_solver(case, ep_module, {}, "re-")
+    t_a = _p1(case, lat)
+    solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=t_a)
     assert isinstance(solver.ode, FootCurrentODESolver)
     assert solver.pde is None
     np.testing.assert_array_equal(solver.ode._t_a, lat)
@@ -464,9 +625,9 @@ def test_re_takes_the_lat_as_activation_time(split_modules):
     row = ode.parameters[ep_module.parameter_index("i_Stim_Amplitude")]
     assert np.all(row == 0.0)
     # re+ keeps the PDE; lat-stimulus is the plain monodomain solver, with its stimulus
-    with_pde = rodero.make_ep_solver(case, ep_module, {}, "re+")
+    with_pde = rodero.make_ep_solver(case, ep_module, {}, "re+", t_a=t_a)
     assert with_pde.pde is not None
-    plain = rodero.make_ep_solver(case, ep_module, {})
+    plain = rodero.make_ep_solver(case, ep_module, {}, "lat-stimulus")
     assert not isinstance(plain.ode, FootCurrentODESolver)
     amplitude = plain.ode.parameters[ep_module.parameter_index("i_Stim_Amplitude")]
     assert np.all(amplitude != 0.0)
@@ -480,7 +641,7 @@ def test_re_fires_again_after_one_period(split_modules):
     """Review Focus 5: with ``period=PCL_MS`` the foot current fires again 800 ms later."""
     ep_module = split_modules["zetasplit"].ep
     case = _tiny_case(ep_module, np.full(8, 10.0))
-    solver = rodero.make_ep_solver(case, ep_module, {}, "re-")
+    solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=_p1(case, np.full(8, 10.0)))
     ode = solver.ode.ode
     v_index = ep_module.state_index("v")
     dt, t, rises = 0.05, 0.0, []
