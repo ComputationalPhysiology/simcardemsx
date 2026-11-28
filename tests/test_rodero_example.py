@@ -13,6 +13,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from mpi4py import MPI
 
@@ -841,3 +842,91 @@ def test_plot_ecg_gives_every_lead_its_own_y_axis(tmp_path):
         Figure.savefig = original  # type: ignore[method-assign]
     tops = [ax.get_ylim()[1] for ax in captured[0].axes]
     assert len(set(round(t, 6) for t in tops)) == len(tops)
+
+
+def test_settling_reaches_the_static_equilibrium(split_modules):
+    """The settled start on the D1/D2 element, under a constant tension at rest:
+    repeating the solve at rest, inertia and damping included, ends where a
+    ``StaticProblem`` of the same model and inputs lands in one solve, which one dynamic
+    solve alone is far from; every solve is accepted, so the backend's stretch is the
+    settled one. Settling refuses a backend whose step is not frozen, and gives up after
+    ``max_solves``."""
+    import pulse
+    from conftest import SNES_ATOL, _dynamic_mechanics
+
+    from simcardemsx.backends import GeneratedActivation
+
+    _, mech = split_modules["zetasplit"]
+    problem, backend = _dynamic_mechanics(mech, dt_ms=2.0)
+    reference = GeneratedActivation(
+        mech,
+        problem.geometry.mesh,
+        problem.model.material.f0,
+        quadrature_degree=2,
+    )
+    petsc_options = pulse.StaticProblem.default_parameters()["petsc_options"]
+    petsc_options["snes_atol"] = SNES_ATOL
+    static = pulse.StaticProblem(
+        model=dataclasses.replace(problem.model, active=reference),
+        geometry=problem.geometry,
+        bcs=problem.bcs,
+        parameters={"petsc_options": petsc_options},
+    )
+    for b in (backend, reference):
+        for name, value in {"XS": 0.01, "XW": 0.005}.items():  # gate 4's peak inputs
+            b.inputs[name].x.array[:] = value
+
+    backend.begin_step(0.0, 2.0)
+    with pytest.raises(ValueError, match="frozen"):
+        rodero.settle_at_rest(problem, backend, rtol=1e-9, window=1, max_solves=10)
+    backend.begin_step(0.0, 0.0)
+    with pytest.raises(ValueError, match="window"):
+        rodero.settle_at_rest(problem, backend, rtol=1e-9, window=0, max_solves=10)
+
+    with pytest.raises(RuntimeError, match="of 1 solves"):
+        rodero.settle_at_rest(problem, backend, rtol=1e-9, window=1, max_solves=1)
+    one_solve = problem.u.x.array.copy()
+    changes = rodero.settle_at_rest(problem, backend, rtol=1e-9, window=10, max_solves=5000)
+
+    assert static.solve()
+    reference.post_solve()
+    settled = static.u.x.array
+    scale = np.abs(settled).max()
+    assert scale > 1e-5  # 0.1 % of the 1 cm element: the tension does move it
+    assert max(changes[-10:]) <= 1e-9 < changes[0]
+    assert np.abs(one_solve - settled).max() > 1e-2 * scale
+    np.testing.assert_allclose(problem.u.x.array, settled, rtol=0, atol=1e-7 * scale)
+    np.testing.assert_allclose(
+        backend.lmbda_prev.x.array,
+        reference.lmbda_prev.x.array,
+        rtol=1e-7,
+    )
+
+
+def test_the_settling_tolerance_is_physics(fake_case, monkeypatch):
+    before = _physics(fake_case)
+    assert before["start"] == {
+        "settle_rtol": rodero.SETTLE_RTOL,
+        "settle_window": rodero.SETTLE_WINDOW,
+        "settle_max_solves": rodero.SETTLE_MAX_SOLVES,
+    }
+    monkeypatch.setattr(rodero, "SETTLE_RTOL", rodero.SETTLE_RTOL / 10)
+    assert physics_hash(_physics(fake_case)) != physics_hash(before)
+
+
+def test_settling_does_not_stop_at_a_turning_point():
+    """One solve that barely moves ``u``, as at an oscillation's turning point, is not
+    rest: settling stops only after ``window`` such solves in a row."""
+    steps = [1.0, 1e-9, 0.5, 1e-9, 1e-9, 1e-9]
+    u = SimpleNamespace(x=SimpleNamespace(array=np.array([10.0, -2.0])))
+
+    def solve() -> bool:
+        u.x.array = u.x.array + steps.pop(0)
+        return True
+
+    problem: Any = SimpleNamespace(u=u, solve=solve)
+    backend: Any = SimpleNamespace(dt=SimpleNamespace(value=0.0), post_solve=lambda: None)
+    changes = rodero.settle_at_rest(problem, backend, rtol=1e-6, window=3, max_solves=10)
+    assert len(changes) == 6
+    assert changes[1] < 1e-6 < changes[2]
+    assert not steps

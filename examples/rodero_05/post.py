@@ -182,7 +182,8 @@ def summarise(
     myocardium's vertices (``re+``/``re-``); both are ``run.json``'s, ``ep`` is reported
     always and the span when given.
 
-    Row 0 is the unloaded solve, and every later row a step. ``pulse.cycle`` retries a
+    Row 0 is the settled start (``unloaded_solve``: the last of the solves at rest),
+    and every later row a step. ``pulse.cycle`` retries a
     failed solve at most once, so a step's first solve (``first_*``) and last solve are
     all of its solves.
     """
@@ -204,7 +205,7 @@ def summarise(
         }
     summary["phase_switches"] = phase_switches(columns)
 
-    # Every step after the unloaded solve (row 0).
+    # Every step after the settled start (row 0).
     final_reasons = [str(int(r)) for r in columns["snes_reason"][1:]]
     first_reasons = [str(int(r)) for r in columns["first_reason"][1:]]
     attempts = columns["solve_attempts"][1:]

@@ -41,9 +41,10 @@ The set-up, following the run script:
   (1e8 Pa/m) and damper (5e3 Pa s/m), and nothing on the base; physcardems' solver
   options: GMRES preconditioned by a lagged LU (lag 20, persistent), and a fresh one
   after each phase switch.
-- **Start**: one solve at zero cavity pressure (the unloaded solve; like the run
-  script's, a ``DynamicProblem`` step from rest), then the cycle starts every cavity in
-  PRELOAD at t = 0.
+- **Start**: the heart settled at zero cavity pressure under its resting tension
+  (:func:`settle_at_rest`: the run script's solve at rest, a ``DynamicProblem`` step
+  from rest, repeated with EP and the contraction states frozen until ``u`` stops
+  moving), then the cycle starts every cavity in PRELOAD at t = 0.
 
 Known differences from physcardems, kept rather than removed:
 
@@ -65,15 +66,24 @@ Known differences from physcardems, kept rather than removed:
     so rapid shortening can make it negative: ``log.csv`` reports the minimum;
   - its ``Zetas`` and ``Zetaw`` are not clamped at -1, as ``ZetaSplitConstDt``'s are.
 
-- The unloaded solve is at rest and is accepted. Here the backend's step is the
-  identity until the first coupled step (its ``dt`` starts at 0), and the solve is
-  accepted like any other (``post_solve``, then lambda back to EP), so the first
-  coupled step's stretch rate is ``(lambda_1 - lambda_0) / dt``. physcardems'
-  ``ZetaSplitConstDt`` has a fixed 2 ms step, so its unloaded solve already sees a
-  stretch rate from lambda = 1, and the solve is not accepted by the active model:
-  pulse keeps its u, v and a, but ``zeta.post_solve`` and the transfer back to EP are
-  skipped, so its first coupled step again starts from lambda = 1, and EP's lambda
-  stays 1 through it.
+- The start is settled. With Tref x 7 the contraction model's tension at the
+  end-diastolic calcium (0.12 uM) is about 15 kPa in endocardial cells, 13 in
+  epicardial and 4 in mid-myocardial ones: Land's own balance at that calcium, not a
+  transient, and the same in em_tref7. The run script makes one solve at rest, in
+  which inertia and damping hold the unloaded heart back, so its first ~10 ms contract
+  the heart against that tension (the LV loses about 10 mL) before the preload refills
+  it, and the stretch rate of that contraction raises the tension where the tissue is
+  most stretched. Here the solve at rest is repeated, every solve accepted, until
+  ``SETTLE_WINDOW`` solves in a row have each moved no component of ``u`` by more than
+  ``SETTLE_RTOL`` of the largest. The backend's
+  step is the identity until the first coupled step (its ``dt`` starts at 0), so the
+  contraction states, and EP, stay frozen meanwhile; the settled stretch goes back to
+  EP, and the first coupled step's stretch rate is ``(lambda_1 - lambda_0) / dt`` from
+  the settled heart. physcardems' ``ZetaSplitConstDt`` has a fixed 2 ms step, so its
+  solve at rest already sees a stretch rate from lambda = 1, and the solve is not
+  accepted by the active model: pulse keeps its u, v and a, but ``zeta.post_solve``
+  and the transfer back to EP are skipped, so its first coupled step again starts from
+  lambda = 1, and EP's lambda stays 1 through it.
 - The mechanics' initial contraction states are the ``.ode``'s defaults. physcardems
   sets ``Zetas``/``Zetaw`` from the steady states; those are 0.0 for every cell type,
   as ``Cd`` is, the same as the defaults, and :func:`check_mechanics_initial_states`
@@ -110,7 +120,8 @@ Output, in ``--output-dir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
 - ``results.h5``: EP's ``v`` and ``cai`` (P1) every ``--save-every-ep`` ms, and ``u``,
   ``lmbda``, ``tension_kPa`` and ``stiffness_kPa`` (the last three on the backend's
   quadrature points; the tension masked) every ``--save-every`` ms, all from t = 0.
-- ``log.csv`` (:data:`LOG_FIELDS`): one row after the unloaded solve (``t_ms`` 0) and
+- ``log.csv`` (:data:`LOG_FIELDS`): one row for the settled start (``t_ms`` 0; its
+  solver columns are the last settling solve's) and
   one per mechanics step, appended as the run goes: the maximum and minimum ``Ta`` and
   the range of lambda over the myocardium's quadrature points; per cavity the phase the
   step was solved under and the phase after it (``phase_*``, ``next_phase_*``: 0
@@ -137,7 +148,7 @@ Output, in ``--output-dir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
   covers the whole run, from ``log.csv``.
 - ``timings.json``: this process's wall time in the EP ODE and PDE steps and the
   mechanics solves, the set-up (code generation, loading, form compilation, the
-  unloaded solve), the loop, and the whole run (after a restart, only the part it ran).
+  settling), the loop, and the whole run (after a restart, only the part it ran).
 - ``run.json``: the provenance of this process (git commit, versions, ranks, time),
   ``history`` (that of every process that wrote the run), ``restart``, ``status``
   (``running`` from the start of the loop, then ``finished`` or ``failed``),
@@ -154,7 +165,7 @@ folder may hold the results of a run from before these rules, so a plain re-run 
 is refused too. ``--restart`` continues from the checkpoint, and refuses one written
 with other physics (:func:`physics`): it may change ``--t-end``, the output options and
 the solver options, nothing else. If the checkpoint is at or past ``--t-end`` it takes
-no step. A restart skips the unloaded solve and the start of the cycle, which the
+no step. A restart skips the settling and the start of the cycle, which the
 checkpoint replaces. The lagged LU is not part of a checkpoint: a restarted run
 factorizes afresh at its first solve, so it differs from the uninterrupted run within
 the solver tolerances, not bit for bit.
@@ -277,6 +288,18 @@ KAPPA_PA = 1e6
 #: The epicardial spring, in Pa/m, and damper, in Pa s/m (lines 277-282).
 EPI_SPRING = 1e8
 EPI_DAMPING = 5e3
+
+#: The start (:func:`settle_at_rest`): the solve at rest is repeated, EP and the
+#: contraction states frozen, until ``SETTLE_WINDOW`` solves in a row have each moved no
+#: component of ``u`` by more than ``SETTLE_RTOL`` times the largest, in at most
+#: ``SETTLE_MAX_SOLVES``. The window is about one period of the slowest mode seen on the
+#: case (16 to 20 ms), so that the turning point of an oscillation, where one solve barely
+#: moves ``u``, is not taken for rest. 1e-5 of the largest displacement in a 2 ms step is
+#: tens of um/s; the case gets there in about 110 solves (17 min), and keeps settling below
+#: 1e-6.
+SETTLE_RTOL = 1e-5
+SETTLE_WINDOW = 10
+SETTLE_MAX_SOLVES = 500
 
 #: The steady-state lag of the lagged LU (line 56); the cycle controller refreshes it
 #: after each phase switch.
@@ -553,6 +576,11 @@ def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
             "formulation": backend["formulation"].default,
             "tension_scale": "the myocardium mask (DG0): 0 in the valve plugs",
             "initial_states": "the .ode's defaults",
+        },
+        "start": {
+            "settle_rtol": SETTLE_RTOL,
+            "settle_window": SETTLE_WINDOW,
+            "settle_max_solves": SETTLE_MAX_SOLVES,
         },
         "cycle": {
             name: dataclasses.asdict(params)
@@ -1006,6 +1034,64 @@ def make_problem(case: Case, backend: GeneratedActivation) -> pulse.DynamicProbl
     )
 
 
+def settle_at_rest(
+    problem: pulse.DynamicProblem,
+    backend: GeneratedActivation,
+    *,
+    rtol: float,
+    window: int,
+    max_solves: int,
+) -> list[float]:
+    """Solve at rest until the mechanics stop moving, accepting every solve.
+
+    The backend's step is the identity while its ``dt`` is 0, so the contraction states
+    (and EP, which is not stepped) stay frozen, and so does the resting tension at a
+    given stretch; the cavities keep their controls (at the start, zero pressure). Each
+    solve is a step of the dynamic problem, inertia and damping included, so the
+    mechanics relax towards their equilibrium with the resting tension, one step at a
+    time. The loop stops once ``window`` solves in a row have each moved no component of
+    ``u`` by more than ``rtol`` times the largest: a slow oscillation passes a turning
+    point, where a single solve barely moves ``u``, at each half period, so one quiet solve
+    is not rest. Each solve is accepted (``backend.post_solve()``),
+    so the backend's stretch is the settled one, and the next step with ``dt > 0`` sees
+    no stretch rate from the settling.
+
+    Returns each solve's relative change ``max|u_k - u_(k-1)| / max|u_k|`` (0 when ``u``
+    stayed 0, infinite when it returned to 0).
+
+    Raises
+    ------
+    ValueError
+        If the backend's ``dt`` is not 0, or ``window`` is not positive.
+    RuntimeError
+        If a solve does not converge, or the mechanics have not settled after
+        ``max_solves`` solves.
+    """
+    if float(backend.dt.value) != 0.0:
+        raise ValueError(
+            f"Settling needs the backend's step frozen (dt 0), not dt {backend.dt.value}",
+        )
+    if window < 1:
+        raise ValueError(f"Settling needs a window of at least one solve, not {window}")
+    changes: list[float] = []
+    for solve in range(1, max_solves + 1):
+        before = problem.u.x.array.copy()
+        if not problem.solve():
+            raise RuntimeError(f"Settling: solve {solve} at rest did not converge")
+        backend.post_solve()
+        u = problem.u.x.array
+        moved, largest = float(np.abs(u - before).max()), float(np.abs(u).max())
+        changes.append(moved / largest if largest > 0.0 else (0.0 if moved == 0.0 else np.inf))
+        logger.info(f"Settling: solve {solve}, max|du| / max|u| = {changes[-1]:.3e}")
+        if len(changes) >= window and max(changes[-window:]) <= rtol:
+            return changes
+    raise RuntimeError(
+        f"Settling: u still moved by up to {max(changes[-window:]):.3e} of its largest "
+        f"component in the last {min(window, max_solves)} of {max_solves} solves "
+        f"(rtol {rtol})",
+    )
+
+
 class SolveLog:
     """Wraps ``problem.solve`` to time every call and keep its outcome.
 
@@ -1236,19 +1322,25 @@ def main(argv: list[str] | None = None) -> None:
         results.write(t, ep_fields)
 
     # ---------------------------------------------------------
-    # 4. The unloaded solve, or the checkpoint
+    # 4. The settled start, or the checkpoint
     # ---------------------------------------------------------
     # EP's resting cross-bridge states into the backend, which is then solved with
     # every cavity at zero pressure (a new CavityControl is in pressure mode at 0) and
-    # its own step the identity (dt = 0), and accepted: the tissue starts at rest at
-    # this stretch, which also goes to EP. A restart takes all of it, and the cycle's
-    # state, from the checkpoint instead.
+    # its own step the identity (dt = 0), again and again until the mechanics are at
+    # rest under the resting tension, each solve accepted: the tissue starts at rest at
+    # the settled stretch, which also goes to EP. A restart takes all of it, and the
+    # cycle's state, from the checkpoint instead.
     start = time.perf_counter()
+    settling: list[float] = []
     if not args.restart:
         controller.plan.forward(0.0)
-        if not problem.solve():
-            raise RuntimeError("The unloaded solve did not converge")
-        backend.post_solve()
+        settling = settle_at_rest(
+            problem,
+            backend,
+            rtol=SETTLE_RTOL,
+            window=SETTLE_WINDOW,
+            max_solves=SETTLE_MAX_SOLVES,
+        )
         controller.plan.backward()
         cycle.initialize(0.0)
     unloaded = {c: cycle.cycles[c].phase for c in CHAMBERS}
@@ -1258,7 +1350,8 @@ def main(argv: list[str] | None = None) -> None:
         results.write(controller.t, mechanics_fields)
         if t_a is not None:
             results.write(controller.t, {"activation_time": t_a})
-        record(controller.t, unloaded, 0, time.perf_counter() - start)
+        # The t = 0 row reports the last of the settling solves.
+        record(controller.t, unloaded, len(solves.attempts) - 1, time.perf_counter() - start)
 
     # A refused or failed restore leaves the folder as it was, apart from
     # config.resolved.toml: nothing below it, neither the end checkpoint nor run.json,
@@ -1280,7 +1373,9 @@ def main(argv: list[str] | None = None) -> None:
     timings["setup_s"] = time.perf_counter() - start_total
     if not args.restart:
         logger.info(
-            f"Unloaded solve: {rows[0]['newton_iterations']} iterations; LV "
+            f"Settled at rest in {len(settling)} solves (the last moved u by "
+            f"{settling[-1]:.1e} of its largest component, in "
+            f"{rows[0]['newton_iterations']} iterations); LV "
             f"{rows[0]['V_LV_mL']:.1f} mL, RV {rows[0]['V_RV_mL']:.1f} mL; resting Ta "
             f"{rows[0]['Ta_min_kPa']:.2f} to {rows[0]['Ta_max_kPa']:.2f} kPa; lambda "
             f"{rows[0]['lmbda_min']:.3f} to {rows[0]['lmbda_max']:.3f}; set-up "
