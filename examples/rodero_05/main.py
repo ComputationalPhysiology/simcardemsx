@@ -158,8 +158,8 @@ checkpoint replaces. The lagged LU is not part of a checkpoint: a restarted run
 factorizes afresh at its first solve, so it differs from the uninterrupted run within
 the solver tolerances, not bit for bit.
 
-Serial only. The 800 ms run takes hours; ``--t-end 20`` is the smoke test (physcardems'
-``em_tref7_short.toml``).
+Serial only. The 800 ms run takes about 2 h on one core (7181 s, 6197 s of it mechanics);
+``--t-end 20`` is the smoke test (physcardems' ``em_tref7_short.toml``).
 """
 
 import argparse
@@ -1231,7 +1231,14 @@ def main(argv: list[str] | None = None) -> None:
 
     def write_summary(final: bool = False) -> None:
         columns = {key: np.array([float(row[key]) for row in rows]) for key in LOG_FIELDS}
-        summary = summarise(columns, failure, land_placement, t_end_ms)
+        summary = summarise(
+            columns,
+            failure,
+            land_placement,
+            t_end_ms,
+            ep=args.ep_mode,
+            total_activation_ms=total_activation_ms,
+        )
         if comm.rank == 0:
             (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
             plot(columns, summary, outdir / "pv_loops.png")

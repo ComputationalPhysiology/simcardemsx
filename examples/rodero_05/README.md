@@ -13,8 +13,9 @@ driven through the five phases of the cardiac cycle by `pulse.cycle.CycleControl
 This is an *open loop*: unlike the [closed loop](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/circulation_biv), ejected
 blood leaves the model and filling is prescribed.
 
-The run reproduces the `em_tref7` run of the `rodero_05` case in physcardems, Jenny
-Wang's electromechanics stack, on simcardemsx and pulse. The module docstring of
+The run follows the `em_tref7` run of the `rodero_05` case in physcardems, Jenny
+Wang's electromechanics stack, on simcardemsx and pulse. Its default activation is
+Durrer's; `--ep lat-stimulus` reproduces em_tref7's. The module docstring of
 `main.py` lists the known differences from it.
 
 ## Results
@@ -34,8 +35,8 @@ python3 post.py --output-dir output/showcase --media --media-dir media
 - It reached `t_end` and Newton converged at every one of the 400 steps (2 to 5
   iterations, mean 3.2); 9 steps needed one retry with a fresh preconditioner. det F
   stayed positive (minimum 0.53).
-- Durrer activation takes 51.6 ms to cover the myocardium, the span of the case's own
-  local activation times, starting at 130 ms.
+- Durrer activation takes 51.6 ms to cover the myocardium, which matches the total
+  span of the case's local activation-time map (51.7 ms), starting at 130 ms.
 - Both ventricles went through the five phases in order. LV: end-diastolic volume
   100.2 mL, end-systolic 64.0 mL, ejection fraction 36 %, peak pressure 97 mmHg. RV:
   69.7 mL, 59.0 mL, 15 %, peak 26 mmHg.
