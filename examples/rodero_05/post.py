@@ -547,10 +547,8 @@ def write_media(
         scalar="v [mV]",
         clim=V_RANGE,
         caption=lambda i: f"t = {shown[i][0]:.0f} ms",
-        size=(
-            440,
-            300,
-        ),  # the clipped heart is small and tall: a smaller window keeps the GIF under 2 MB
+        size=(440, 300),  # small and tall: keeps the GIF under 2 MB
+        scalar_bar=SCALAR_BAR,
         view_direction=view_direction,
         view_up=view_up,
         clip=clip,
