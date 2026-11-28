@@ -235,10 +235,12 @@ FOOT = ExponentialFoot()
 #: --ep re+/re-: the Durrer activation times start here, in ms: the earliest local
 #: activation time of the case's LAT map (asserted in ``test_rodero_case.py``).
 ACTIVATION_START_MS = 130.0
-#: Conduction velocity along the fibres, in mm/ms (a first value, tuned so that the
-#: activation spans that of the case's LAT map); along the sheet 2/3 of it and along the
-#: sheet normal 1/3.
-CV_F = 0.6
+#: Conduction velocity along the fibres, in mm/ms; along the sheet 2/3 of it and along the
+#: sheet normal 1/3. Tuned on the case (2026-11-28) by bisection on [0.3, 1.5] (the span
+#: falls with it) until max(t_a) - min(t_a) of :func:`durrer_activation_times` was within
+#: 0.1 % of the span of the case's LAT map, 51.657 ms: 1.0711 gave 51.629 ms (0.05 %).
+#: The script is ``.scratch/showcase/probe-scripts/rodero_cv.py``.
+CV_F = 1.071
 CV_SHEET_FRACTION = 2 / 3
 CV_NORMAL_FRACTION = 1 / 3
 #: Durrer's endocardial wave: its speed (mm/ms) and the height above the apex, as a
@@ -556,7 +558,10 @@ def per_node_description(ep_mode: str) -> str:
     """What each EP node gets from the case, for :func:`model_settings`."""
     if ep_mode == "lat-stimulus":
         return "steady state, celltype and i_Stim_Start (the LAT) of the case"
-    return "steady state and celltype of the case; the activation time is Durrer's, not the LAT"
+    return (
+        "steady state and celltype of the case; the activation time t_a is Durrer's, not "
+        "the LAT (i_Stim_Start holds the LAT but is inert)"
+    )
 
 
 def activation_settings(ep_mode: str) -> dict[str, Any]:
@@ -779,7 +784,8 @@ def make_ep_solver(
 
     States, missing variables (the contraction states EP reads) and parameters have one
     column per P1 dof: each dof starts from its cell type's steady state, and has its
-    own cell type and ``i_Stim_Start`` (its activation time). The transfer plan writes
+    own cell type and ``i_Stim_Start`` (the LAT; under ``re+``/``re-`` it is inert, since the
+    amplitude is 0, and the activation time is ``t_a``). The transfer plan writes
     lambda and the backend's outputs back into these arrays in place.
 
     ``ep`` ``re+`` and ``re-`` keep that set-up but set ``i_Stim_Amplitude`` to 0 and wrap

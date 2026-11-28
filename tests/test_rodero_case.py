@@ -159,3 +159,22 @@ def test_electrodes_are_read_in_metres(case_module):
 
     rows = np.loadtxt(PHYSCARDEMS_CASE / case_module.ELECTRODES, delimiter=",")
     np.testing.assert_array_equal(electrodes["RA"], 0.01 * rows[1])
+
+
+@pytest.mark.skipif(
+    not PHYSCARDEMS_CASE.exists(),
+    reason="needs physcardems' rodero_05 case in third-party/physcardems",
+)
+def test_durrer_activation_spans_the_case_lat(case_module):
+    """``CV_F`` is tuned (see its comment in ``main.py``) so that the Durrer activation
+    times span the case's LAT map, which they start at."""
+    sys.path.insert(0, str(EXAMPLES))
+    try:
+        main = importlib.import_module("rodero_05.main")
+    finally:
+        sys.path.remove(str(EXAMPLES))
+    case = case_module.load_case(PHYSCARDEMS_CASE, ep_mode="re+")
+    lat_span = case.lat_ms.max() - case.lat_ms.min()
+    t_a = main.durrer_activation_times(case).x.array
+    assert t_a.min() == pytest.approx(case.lat_ms.min(), abs=1e-6)
+    assert t_a.max() - t_a.min() == pytest.approx(lat_span, rel=0.01)
