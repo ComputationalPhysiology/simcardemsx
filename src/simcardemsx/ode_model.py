@@ -173,15 +173,17 @@ def compile_ep_scheme(
     `beat.c_backend.generate_c_code` of the same EP remainder ``generate_ode_code``
     compiles (the ``.ode`` file minus its ``"mechanics"`` component), cached as
     ``output_dir/ep_model.c`` beside ``ep_model_c.json``, written after it: :func:`_stamp`
-    plus beat's version, since the generator is beat's. A matching stamp reuses the
-    source without loading the ``.ode`` file. beat caches the compiled library itself,
-    under ``output_dir/c_backend``.
+    plus beat's version, since the generator is beat's, and the source's counts of states,
+    parameters and missing variables. A matching stamp reuses the source without loading
+    the ``.ode`` file. beat caches the compiled library itself, under
+    ``output_dir/c_backend``.
 
-    beat and the transfer plan index the arrays in ``ep_module``'s order, so every state,
-    parameter and missing variable of the module must have the same index in the library,
-    or ``RuntimeError`` names the first that differs. ``threads > 1`` runs the point loop
-    with OpenMP (``RuntimeError`` without it); the points are independent, so the result
-    does not depend on it.
+    beat and the transfer plan index the arrays in ``ep_module``'s order, and the library
+    reads as many rows as its source has, so the module must have the source's counts and
+    every state, parameter and missing variable of the module the same index in the
+    library, or ``RuntimeError`` names the first count or name that differs.
+    ``threads > 1`` runs the point loop with OpenMP (``RuntimeError`` without it); the
+    points are independent, so the result does not depend on it.
     """
     import beat
     import beat.c_backend
@@ -198,8 +200,10 @@ def compile_ep_scheme(
     stamp = {**_stamp(odefile), "beat": beat.__version__}
     try:
         stored = json.loads(stamp_file.read_text())
-    except (OSError, ValueError):
-        stored = None
+        counts = stored.pop("counts")
+    except (OSError, ValueError, KeyError, AttributeError):
+        # a stamp written before the counts were recorded regenerates too
+        stored = counts = None
     if source_file.is_file() and stored == stamp:
         source = source_file.read_text()
     else:
@@ -207,10 +211,25 @@ def compile_ep_scheme(
         ode = gotranx.load_ode(odefile)
         ep_ode = ode - ode.get_component("mechanics")
         source = beat.c_backend.generate_c_code(ep_ode, EP_SCHEME)
+        counts = {
+            "states": ep_ode.num_states,
+            "parameters": ep_ode.num_parameters,
+            "missing_variables": len(ep_ode.missing_variables),
+        }
         source_file.write_text(source)
-        stamp_file.write_text(json.dumps(stamp, indent=2) + "\n")
+        stamp_file.write_text(json.dumps({**stamp, "counts": counts}, indent=2) + "\n")
 
     missing = getattr(ep_module, "missing", {})
+    for key, names in (
+        ("states", ep_module.state),
+        ("parameters", ep_module.parameter),
+        ("missing_variables", missing),
+    ):
+        if len(names) != counts[key]:
+            raise RuntimeError(
+                f"The compiled EP step has {counts[key]} {key.replace('_', ' ')}, the numpy "
+                f"module {len(names)}; the C source does not match the module.",
+            )
     scheme = beat.c_backend.compile_scheme(
         source,
         EP_SCHEME,
@@ -229,9 +248,16 @@ def compile_ep_scheme(
         if index_of is None:
             continue
         for name, index in names.items():
-            if index_of(name) != index:
+            try:
+                compiled_index = index_of(name)
+            except KeyError:
                 raise RuntimeError(
-                    f"The compiled EP step indexes the {kind} {name!r} at {index_of(name)}, "
+                    f"The compiled EP step has no {kind} {name!r}, which the numpy module "
+                    f"has at {index}; the C source does not match the module.",
+                ) from None
+            if compiled_index != index:
+                raise RuntimeError(
+                    f"The compiled EP step indexes the {kind} {name!r} at {compiled_index}, "
                     f"the numpy module at {index}; the C source does not match the module.",
                 )
     return scheme

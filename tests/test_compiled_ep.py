@@ -24,8 +24,15 @@ def zeta_ep(split_modules):
 
 
 @pytest.fixture(scope="module")
-def compiled(zeta_ep, tmp_path_factory):
-    return compile_ep_scheme(ODEFILE, tmp_path_factory.mktemp("c_ep"), zeta_ep)
+def c_dir(tmp_path_factory):
+    """One cache folder for the module's compiled steps, so each source and library is
+    generated and compiled once."""
+    return tmp_path_factory.mktemp("c_ep")
+
+
+@pytest.fixture(scope="module")
+def compiled(zeta_ep, c_dir):
+    return compile_ep_scheme(ODEFILE, c_dir, zeta_ep)
 
 
 def _points(ep, n=8):
@@ -92,15 +99,87 @@ def test_compiled_source_is_cached(zeta_ep, tmp_path, monkeypatch):
     assert len(calls) == 1
     np.testing.assert_array_equal(one_step(third), expected)
 
+    # a stamp written before the counts were recorded regenerates the source once (the
+    # same source, returned without generating it again)
+    source = (tmp_path / "ep_model.c").read_text()
+    monkeypatch.setattr(
+        beat.c_backend,
+        "generate_c_code",
+        lambda *args, **kwargs: calls.append(1) or source,
+    )
+    stamp = json.loads(stamp_file.read_text())
+    del stamp["counts"]
+    stamp_file.write_text(json.dumps(stamp))
+    compile_ep_scheme(ODEFILE, tmp_path, zeta_ep)
+    assert len(calls) == 2
+    assert "counts" in json.loads(stamp_file.read_text())
 
-def test_compiled_step_refuses_another_order(zeta_ep, tmp_path):
+
+def test_compiled_stamp_records_the_counts(zeta_ep, c_dir, compiled):
+    """The stamp holds the C source's counts, which are the numpy module's."""
+    stamp = json.loads((c_dir / "ep_model_c.json").read_text())
+    assert stamp["counts"] == {
+        "states": len(zeta_ep.state),
+        "parameters": len(zeta_ep.parameter),
+        "missing_variables": len(zeta_ep.missing),
+    }
+
+
+@pytest.mark.parametrize("kind", ["state", "parameter", "missing"])
+def test_compiled_step_refuses_a_module_of_other_counts(zeta_ep, c_dir, compiled, kind):
+    """A module with one name fewer than the source, the rest in the same order, would
+    pass the index check and let the library read past its arrays: its count is refused
+    (Review Focus 6)."""
+    names = {"state": zeta_ep.state, "parameter": zeta_ep.parameter, "missing": zeta_ep.missing}
+    last = max(names[kind], key=names[kind].__getitem__)
+    names[kind] = {k: v for k, v in names[kind].items() if k != last}
+    stand_in = types.SimpleNamespace(**names)
+    plural = {"state": "states", "parameter": "parameters", "missing": "missing variables"}
+    with pytest.raises(RuntimeError, match=f"{len(names[kind]) + 1} {plural[kind]}"):
+        compile_ep_scheme(ODEFILE, c_dir, stand_in)
+
+
+def test_compiled_step_refuses_a_name_it_lacks(zeta_ep, c_dir, compiled):
+    """A module naming a parameter the source does not have is refused with
+    ``RuntimeError`` naming it, not the library lookup's ``KeyError``."""
+    parameter = {
+        ("no_such_parameter" if index == 0 else name): index
+        for name, index in zeta_ep.parameter.items()
+    }
+    stand_in = types.SimpleNamespace(
+        state=zeta_ep.state,
+        parameter=parameter,
+        missing=zeta_ep.missing,
+    )
+    with pytest.raises(RuntimeError, match="no_such_parameter"):
+        compile_ep_scheme(ODEFILE, c_dir, stand_in)
+
+
+@pytest.mark.skipif(not beat.c_backend.openmp_available(), reason="needs OpenMP")
+def test_threads_give_the_same_result_bit_for_bit(zeta_ep, c_dir, compiled):
+    """The points are independent, so the OpenMP step on two and three threads gives the
+    serial step's states bit for bit, over enough steps for an upstroke."""
+    states, parameters, missing = _points(zeta_ep, 64)
+    serial = states.copy()
+    threaded = {n: states.copy() for n in (2, 3)}
+    schemes = {n: compile_ep_scheme(ODEFILE, c_dir, zeta_ep, threads=n) for n in threaded}
+    for i in range(400):
+        kwargs = dict(t=i * DT, parameters=parameters, dt=DT, missing_variables=missing)
+        serial = compiled(states=serial, **kwargs)
+        for n, scheme in schemes.items():
+            threaded[n] = scheme(states=threaded[n], **kwargs)
+    for n in threaded:
+        np.testing.assert_array_equal(threaded[n], serial)
+
+
+def test_compiled_step_refuses_another_order(zeta_ep, c_dir, compiled):
     stand_in = types.SimpleNamespace(
         state=zeta_ep.state,
         parameter=zeta_ep.parameter,
         missing={"Zetas": 1, "Zetaw": 0},
     )
     with pytest.raises(RuntimeError, match="Zetas"):
-        compile_ep_scheme(ODEFILE, tmp_path, stand_in)
+        compile_ep_scheme(ODEFILE, c_dir, stand_in)
 
 
 def test_threads_must_be_positive(zeta_ep, tmp_path):
