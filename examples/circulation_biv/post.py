@@ -1,27 +1,45 @@
 """Replot a BiV run from its output folder: ``python post.py --output-dir <folder>``.
 
-Reads the folder's ``config.resolved.toml``, ``log.csv``, ``results.h5`` and, if it is
-there, ``run.json``. Rebuilds only the geometry and the spaces the run wrote from, not
-the coupled problem: the mesh comes from the cache under
-``meshes/ukb_mean_ed_clipped/`` (``main.load_geometry``: rotated, in metres), deformed
-to the unloaded reference by the cached prestress, as the run deforms it. A missing
-cache is reported, not regenerated: generating it needs ``ukb-atlas`` and
-``fenicsx-ldrb`` (see ``main.py``). Writes ``post/``, replacing it whole:
+Reads the folder's ``config.resolved.toml``, ``log.csv``, ``results.h5`` and, if they are
+there, ``run.json``, ``unloading.json`` and ``summary.json``. Rebuilds only the geometry
+and the spaces the run wrote from, not the coupled problem. The run has two meshes. The
+mechanics mesh comes from the cache under ``meshes/ukb_mean_ed_clipped/``
+(``main.load_geometry``: rotated, in metres), deformed to the unloaded reference by the
+cached prestress, as the run deforms it. The EP mesh is its refinement ``ep_refine``
+times, read from ``ep_r<n>/`` (:func:`ep_mesh.read_ep_mesh`), where ``v``, ``cai`` and
+the forward crossings ``S`` and ``W`` live. A missing cache is reported, not regenerated:
+generating it needs ``ukb-atlas`` and ``fenicsx-ldrb`` (see ``main.py``). Writes
+``post/``, replacing it whole:
 
 - ``summary.json`` and ``pv_loops.png``: what the run writes at its end, by the same
   functions (:func:`summarise`, :func:`plot`), from ``log.csv``. ``failed_at_ms`` is
-  ``run.json``'s ``t_fail_ms``, and ``tref_scale`` the run's ``--tref``.
-- ``fields.bp``: VTX on P1 of ``u`` (interpolated from the run's displacement space),
-  ``v``, and ``lmbda`` and ``Ta`` (the backend's quadrature values of ``lmbda`` and
-  ``tension_kPa``, averaged onto P1), at every time any of them was saved. A field not
-  saved at a time keeps its last saved value.
+  ``run.json``'s ``t_fail_ms``, and ``tref_scale`` the run's ``--tref``. The activation
+  times are measured here, from the saved ``v`` (:func:`first_activation_ms`), so
+  ``total_activation_ms`` and ``median_activation_ms`` are this file's.
+- ``fields.bp``: VTX on P1, on the mechanics mesh, of ``u`` (interpolated from the run's
+  displacement space), and ``lmbda`` and ``Ta`` (the backend's quadrature values of
+  ``lmbda`` and ``tension_kPa``, averaged onto P1), at every time any of them was saved.
+  A field not saved at a time keeps its last saved value.
+- ``fields_ep.bp``: VTX on P1, on the EP mesh, of ``v`` and ``cai`` and of ``u``
+  interpolated from the mechanics mesh (the meshes are nested).
 - ``stats.csv``: ``t_ms``, then for λ and ``Ta`` (``tension_kPa``) the mean over the
   myocardium (at the mechanics form's quadrature points, as ``steps.csv``'s) and the
   minimum and maximum over those points, one row per time both were saved at.
+- ``ecg.csv`` and ``ecg.png``: the twelve-lead pseudo-ECG of the saved ``v``, one row
+  per time ``v`` was saved at. ``beat.ECGRecovery`` on the EP mesh with the calibrated
+  conductivities (``ep_r<n>/calibration.json``) and electrodes placed by beat's heart
+  frame (:data:`ELECTRODES`, :func:`electrode_points`). There is no torso: the medium is
+  infinite and homogeneous, and motion is ignored.
+- ``transfer.png`` (needs pyvista and imageio): at the saved time nearest the median
+  activation time, ``S`` on the EP mesh beside ``input_S`` (what the backend received)
+  averaged onto the mechanics P1 space, and ``lmbda_ep`` (what EP holds) beside ``lmbda``,
+  on the long-axis clipped surface. Skipped, with a warning, when no node activated.
+- ``unloading.png`` (needs pyvista and imageio): the end-diastolic surface in grey
+  wireframe over the unloaded one.
 
 :func:`summarise` and :func:`plot` live here, and ``main.py`` imports them, so this
-module imports ``main`` only inside the functions that use it. Without matplotlib
-``pv_loops.png`` is skipped, with a warning, and the rest is written. Serial only.
+module imports ``main`` only inside the functions that use it. Without matplotlib the
+PNGs of plots are skipped, with a warning, and the rest is written. Serial only.
 """
 
 import argparse
@@ -29,22 +47,35 @@ import csv
 import json
 import shutil
 import sys
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from mpi4py import MPI
 
+import beat
+import beat.activation_sequence
+import beat.conductivities
+import beat.ecg
+import beat.units
 import dolfinx
 import numpy as np
 import ufl
 
-from simcardemsx.results import CsvLog, read_resolved_settings, read_results
+from simcardemsx.averaging import make_averager
+from simcardemsx.interpolation import TransferOperator
+from simcardemsx.results import (
+    CsvLog,
+    read_resolved_settings,
+    read_result_times,
+    read_results,
+)
 
 HERE = Path(__file__).resolve().parent
 # demo_io sits beside this example's directory, not in the installed package.
 sys.path.insert(0, str(HERE.parent))
-from demo_io import plots_available, write_p1_fields  # noqa: E402
+from demo_io import media_available, plot_ecg, plots_available, write_p1_fields  # noqa: E402
 from demo_io import result_functions as demo_result_functions  # noqa: E402
 
 #: The artery each ventricle ejects into: its outflow valve is open when the
@@ -59,6 +90,34 @@ STATS_FIELDS = (
     "Ta_min_kPa",
     "Ta_max_kPa",
 )
+#: The pseudo-ECG's leads (and ``ecg.csv``'s columns), beat's textbook twelve.
+LEADS = beat.ecg.twelve_lead()
+ECG_FIELDS = ("t_ms", *LEADS.names)
+#: ``ecg.png``'s layout: one row per limb lead, then its augmented lead and two
+#: precordial leads.
+ECG_LAYOUT: Sequence[Sequence[str]] = LEADS.layout or ()
+#: The electrodes, as ``beat.activation_sequence.HeartFrame.point`` takes them: the height
+#: as a fraction of the frame's length (0 at the apex, 1 at the base's centre), the angle
+#: in degrees (0 septal, 90 anterior) and the distance from the LV axis in metres. Placed
+#: in beat's heart frame, not on a torso: the precordial leads sit on an arc around the
+#: anterior-left chest wall, 10 to 12 cm from the axis, the limb electrodes 40 cm away.
+#: Not physics: they move no result, only the ECG drawn from it.
+ELECTRODES: dict[str, tuple[float, float, float]] = {
+    "V1": (0.75, 20.0, 0.10),
+    "V2": (0.75, 50.0, 0.10),
+    "V3": (0.60, 80.0, 0.10),
+    "V4": (0.45, 110.0, 0.10),
+    "V5": (0.45, 140.0, 0.11),
+    "V6": (0.45, 170.0, 0.12),
+    "RA": (2.5, 0.0, 0.40),
+    "LA": (2.5, 180.0, 0.40),
+    "LL": (-2.5, 160.0, 0.40),
+    "RL": (-2.5, 20.0, 0.40),
+}
+#: The names a run's ``results.h5`` may hold of what crosses: on the EP mesh (P1), and on
+#: the mechanics mesh (the backend's quadrature space).
+CROSSING_EP = ("S", "W", "lmbda_ep")
+CROSSING_MECHANICS = ("input_S", "input_W")
 
 
 # ---------------------------------------------------------------------------
@@ -235,10 +294,13 @@ def plot(columns: dict[str, np.ndarray], path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def reference_mesh(settings: Mapping[str, Any]) -> dolfinx.mesh.Mesh:
-    """The run's reference configuration: the cached mesh as ``main.load_geometry``
-    gives it (rotated, in metres), deformed to the unloaded reference by the cached
-    prestress (``main.read_prestress``), as ``settings`` describe the run.
+def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, np.ndarray]:
+    """The run's reference configuration and the end-diastolic one: the cached mesh as
+    ``main.load_geometry`` gives it (rotated, in metres), deformed to the unloaded
+    reference by the cached prestress (``main.read_prestress``), as ``settings`` describe
+    the run. Returns that mesh and its P1 dofs' end-diastolic coordinates, shape
+    ``(n, 3)``, before the deformation (in the order of the P1 space's dofs, as the
+    unloaded ones).
 
     Raises ``FileNotFoundError``, naming the cache, if the mesh or the prestress is not
     in it.
@@ -253,21 +315,60 @@ def reference_mesh(settings: Mapping[str, Any]) -> dolfinx.mesh.Mesh:
         )
     comm = MPI.COMM_WORLD
     _, geometry = biv.load_geometry(biv.GEODIR, comm, settings)
+    p1 = dolfinx.fem.functionspace(geometry.mesh, ("Lagrange", 1))
+    x_ed = p1.tabulate_dof_coordinates().copy()
     geometry.deform(biv.read_prestress(geometry.mesh, biv.GEODIR / "cache", settings))
-    return geometry.mesh
+    return geometry.mesh, x_ed
+
+
+def reference_mesh(settings: Mapping[str, Any]) -> dolfinx.mesh.Mesh:
+    """The run's unloaded reference mesh (:func:`reference_geometry`)."""
+    return reference_geometry(settings)[0]
+
+
+def read_ep(settings: Mapping[str, Any], comm: MPI.Intracomm = MPI.COMM_WORLD):
+    """The run's EP mesh, read from its cache (``ep_r<ep_refine>/``) and the conductivities
+    its calibration holds (S/m, and ``chi`` in 1/m). ``FileNotFoundError`` names a missing
+    cache; post.py never builds it."""
+    from circulation_biv import ep_mesh as ep_mesh_module
+    from circulation_biv import main as biv
+
+    levels = int(settings["ep_refine"])
+    folder = biv.ep_mesh_folder(levels)
+    ep = ep_mesh_module.read_ep_mesh(folder, comm, levels=levels)
+    calibration = json.loads((folder / biv.CALIBRATION_FILE).read_text())
+    return ep, calibration["conductivities"]
 
 
 def result_functions(
     settings: Mapping[str, Any],
     mesh: dolfinx.mesh.Mesh,
 ) -> dict[str, dolfinx.fem.Function]:
-    """One Function per ``results.h5`` name, on the space the run wrote it from, on
-    ``mesh`` (:func:`reference_mesh`), as the run's resolved ``settings`` describe it
-    (:func:`demo_io.result_functions`).
-    """
-    from circulation_biv import main as biv
+    """One Function per ``results.h5`` name of the mechanics mesh (``u``, ``lmbda``,
+    ``tension_kPa``, ``stiffness_kPa``, and ``input_S``, ``input_W`` if the run saved them),
+    on the space the run wrote it from, on ``mesh`` (:func:`reference_mesh`), as the run's
+    resolved ``settings`` describe it (:func:`demo_io.result_functions`)."""
+    functions = demo_result_functions(mesh, settings, ())
+    quadrature = functions["lmbda"].function_space
+    for name in CROSSING_MECHANICS:
+        functions[name] = dolfinx.fem.Function(quadrature, name=name)
+    return functions
 
-    return demo_result_functions(mesh, settings, biv.EP_RESULTS)
+
+def ep_functions(
+    settings: Mapping[str, Any],
+    ep: Any,
+) -> dict[str, dolfinx.fem.Function]:
+    """One Function per ``results.h5`` name of the EP mesh (``v``, ``cai`` and the
+    crossings of :data:`CROSSING_EP`), on EP's ODE space (P1)."""
+    space = dolfinx.fem.functionspace(ep.mesh, tuple(settings["ep"]["ode_element"]))
+    return {name: dolfinx.fem.Function(space, name=name) for name in ("v", "cai", *CROSSING_EP)}
+
+
+def saved_names(folder: Path, functions: Mapping[str, dolfinx.fem.Function]) -> dict[str, Any]:
+    """The ``functions`` the run's ``results.h5`` holds some time of (an older run has no
+    crossings)."""
+    return {name: f for name, f in functions.items() if read_result_times(folder, name).size}
 
 
 def write_fields_and_stats(
@@ -303,13 +404,168 @@ def write_fields_and_stats(
         post_dir / "fields.bp",
         functions,
         saved,
-        {"u": "u", "v": "v", "lmbda": "lmbda", "Ta": "tension_kPa"},
+        {"u": "u", "lmbda": "lmbda", "Ta": "tension_kPa"},
         stats,
     )
     log = CsvLog(post_dir / "stats.csv", STATS_FIELDS)
     log.start()
     for row in rows:
         log.append(row)
+
+
+def electrode_points(frame: Any) -> dict[str, np.ndarray]:
+    """The electrodes' positions (:data:`ELECTRODES`) in the heart frame ``frame``
+    (a ``beat.activation_sequence.HeartFrame``, on the EP mesh), in metres."""
+    return {name: frame.point(*place) for name, place in ELECTRODES.items()}
+
+
+def ecg_rows(
+    times: Sequence[float],
+    v_series: Sequence[np.ndarray],
+    ep: Any,
+    conductivities: Mapping[str, float],
+    points: Mapping[str, np.ndarray],
+    *,
+    C_m_uF_per_m2: float = 1.0e4,
+) -> list[dict[str, float]]:
+    """The twelve leads at every one of ``times`` (ms), from ``v_series``, one array of P1
+    values on ``ep.mesh`` per time, as ``results.h5`` holds them.
+
+    ``beat.ECGRecovery`` with ``sigma_b`` 1, ``C_m`` ``C_m_uF_per_m2`` (the run's
+    0.01 uF/mm2) and ``M`` the conductivity tensor along ``ep.f0`` of ``conductivities``
+    (``g_il``, ``g_it``, ``g_el``, ``g_et`` in S/m and ``chi`` in 1/m: the run's
+    calibration), and ``beat.ecg.ElectrodePotentials`` at ``points``, combined by
+    ``beat.ecg.twelve_lead()``. Each row is ``t_ms`` and a column per lead, in that order.
+    """
+    ureg = beat.units.ureg
+    quantities: dict[str, Any] = {
+        name: value
+        if hasattr(value, "units")
+        else ureg.Quantity(value, "1/m" if name == "chi" else "S/m")
+        for name, value in conductivities.items()
+    }
+    M = beat.conductivities.define_conductivity_tensor(f0=ep.f0, **quantities)
+    v = dolfinx.fem.Function(dolfinx.fem.functionspace(ep.mesh, ("Lagrange", 1)), name="v")
+    recovery = beat.ECGRecovery(v=v, sigma_b=1.0, C_m=C_m_uF_per_m2, M=M)
+    potentials = beat.ecg.ElectrodePotentials(recovery, points)
+    rows = []
+    for t, values in zip(times, v_series):
+        v.x.array[:] = values
+        v.x.scatter_forward()
+        leads = LEADS.leads(potentials())
+        rows.append({"t_ms": float(t)} | {name: float(value) for name, value in leads.items()})
+    return rows
+
+
+def write_ep_fields(
+    path: Path,
+    ep_funcs: Mapping[str, dolfinx.fem.Function],
+    saved: Mapping[str, Mapping[float, np.ndarray]],
+    u: dolfinx.fem.Function,
+    saved_u: Mapping[float, np.ndarray],
+) -> None:
+    """Write VTX at ``path`` on the EP mesh's P1 space, at every time ``v``, ``cai`` or
+    ``u`` was saved at: ``v`` and ``cai`` as saved, and ``u`` (the mechanics' displacement
+    function ``u``, holding ``saved_u``'s values) interpolated onto it (the meshes are
+    nested). A field not saved at a time keeps its last saved value."""
+    v, cai = ep_funcs["v"], ep_funcs["cai"]
+    mesh = v.function_space.mesh
+    u_ep = dolfinx.fem.Function(
+        dolfinx.fem.functionspace(mesh, ("Lagrange", 1, (mesh.geometry.dim,))),
+        name="u",
+    )
+    operator = TransferOperator(u.function_space, u_ep.function_space)
+    times = sorted({*saved["v"], *saved["cai"], *saved_u})
+    writer = dolfinx.io.VTXWriter(mesh.comm, path, [v, cai, u_ep])
+    try:
+        for t in times:
+            for f, by_time in ((v, saved["v"]), (cai, saved["cai"])):
+                if t in by_time:
+                    f.x.array[:] = by_time[t]
+            if t in saved_u:
+                u.x.array[:] = saved_u[t]
+                operator.interpolate(u, u_ep)
+            writer.write(t)
+    finally:
+        writer.close()
+
+
+def _grid(f: dolfinx.fem.Function, name: str):
+    """A pyvista grid of the P1 Function ``f`` with its values as point data ``name``."""
+    import pyvista
+
+    grid = pyvista.UnstructuredGrid(*dolfinx.plot.vtk_mesh(cast(Any, f.function_space)))
+    grid.point_data[name] = np.asarray(f.x.array)
+    return grid
+
+
+def write_transfer_png(
+    path: Path,
+    t_ms: float,
+    ep: Any,
+    ep_funcs: Mapping[str, dolfinx.fem.Function],
+    functions: Mapping[str, dolfinx.fem.Function],
+    saved: Mapping[str, Mapping[float, np.ndarray]],
+    frame: Any,
+) -> bool:
+    """Draw ``transfer.png`` at the saved time nearest ``t_ms``: ``S`` (EP mesh) beside
+    ``input_S`` and ``lmbda_ep`` beside ``lmbda``, both averaged onto the mechanics P1
+    space, on the surface cut by the plane through the LV centre with the heart frame's
+    anterior as its normal, seen from that side with the long axis up. Returns whether
+    it was drawn: ``False``, with a warning, when the run did not save the crossings."""
+    needed = ("S", "lmbda_ep")
+    if any(name not in saved or not saved[name] for name in (*needed, "input_S", "lmbda")):
+        warnings.warn("transfer.png skipped: the run saved no crossings", stacklevel=2)
+        return False
+    times = np.array(sorted(saved["S"]))
+    t = float(times[np.argmin(np.abs(times - t_ms))])
+    for name in ("input_S", "lmbda"):
+        if t not in saved[name]:
+            warnings.warn(f"transfer.png skipped: {name} was not saved at {t} ms", stacklevel=2)
+            return False
+    from circulation_biv import views
+
+    mesh = functions["lmbda"].function_space.mesh
+    p1 = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
+    panels = []
+    for ep_name, mech_name, label in (("S", "input_S", "S"), ("lmbda_ep", "lmbda", "lmbda")):
+        source = functions[mech_name]
+        source.x.array[:] = saved[mech_name][t]
+        averaged = dolfinx.fem.Function(p1, name=label)
+        make_averager(source, averaged)()
+        ep_f = ep_funcs[ep_name]
+        ep_f.x.array[:] = saved[ep_name][t]
+        panels.append((f"{label} on the EP mesh, t = {t:g} ms", _grid(ep_f, label), label))
+        panels.append(
+            (f"{label} the mechanics received, averaged on P1", _grid(averaged, label), label),
+        )
+    views.transfer_png(
+        path,
+        panels,
+        view_up=frame.long_axis,
+        normal=frame.anterior,
+        origin=frame.lv_center,
+    )
+    return True
+
+
+def write_unloading_png(
+    path: Path,
+    mesh: dolfinx.mesh.Mesh,
+    x_ed: np.ndarray,
+    frame: Any,
+) -> None:
+    """Draw ``unloading.png``: the end-diastolic surface (the P1 dofs at ``x_ed``) in grey
+    wireframe over the unloaded surface of ``mesh``."""
+    import pyvista
+
+    from circulation_biv import views
+
+    space = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
+    unloaded = pyvista.UnstructuredGrid(*dolfinx.plot.vtk_mesh(cast(Any, space)))
+    ed = unloaded.copy()
+    ed.points = np.asarray(x_ed, dtype=float)
+    views.unloading_png(path, ed, unloaded, view_up=frame.long_axis)
 
 
 def read_log(path: Path) -> list[dict[str, float]]:
@@ -335,14 +591,29 @@ def main(argv: list[str] | None = None) -> None:
 
     settings = read_resolved_settings(folder / "config.resolved.toml")
     try:
-        mesh = reference_mesh(settings)
-    except FileNotFoundError as error:
+        mesh, x_ed = reference_geometry(settings)
+        ep, conductivities = read_ep(settings)
+    except (FileNotFoundError, ValueError) as error:
         raise SystemExit(str(error)) from error
     log = read_log(folder / "log.csv")
     run = folder / "run.json"
     failed_at = json.loads(run.read_text()).get("t_fail_ms") if run.exists() else None
-    functions = result_functions(settings, mesh)
+    functions = saved_names(folder, result_functions(settings, mesh))
     saved = read_results(folder, functions)
+    ep_funcs = saved_names(folder, ep_functions(settings, ep))
+    ep_saved = read_results(folder, ep_funcs)
+
+    from circulation_biv import main as biv
+
+    frame = beat.activation_sequence.HeartFrame.from_facet_tags(
+        ep.mesh,
+        ep.facet_tags,
+        lv=ep.markers["LV"][0],
+        rv=ep.markers["RV"][0],
+        epi=ep.markers["EPI"][0],
+        base=ep.markers["BASE"][0],
+        anterior_point=biv.pv_point(biv.GEODIR),
+    )
 
     post_dir = folder / "post"
     shutil.rmtree(post_dir, ignore_errors=True)
@@ -352,10 +623,15 @@ def main(argv: list[str] | None = None) -> None:
     unloading = json.loads(unloading_file.read_text()) if unloading_file.exists() else None
     summary_file = folder / "summary.json"
     ep_mesh = json.loads(summary_file.read_text()).get("ep_mesh") if summary_file.exists() else None
+    # v is read once: the activation times and the ECG both take it.
+    v_times = sorted(ep_saved.get("v", {}))
+    v_rows = [ep_saved["v"][t] for t in v_times]
+    t_a = first_activation_ms(np.array(v_times), v_rows) if v_times else None
     summary = summarise(
         columns,
         failed_at,
         ep=settings.get("ep_mode", "durrer"),
+        t_a=t_a,
         unloading=unloading,
         ep_mesh=ep_mesh,
     )
@@ -367,8 +643,35 @@ def main(argv: list[str] | None = None) -> None:
         saved,
         settings["mechanics"]["quadrature_degree"],
     )
-    if plots_available():
+    if v_times and "cai" in ep_saved:
+        write_ep_fields(post_dir / "fields_ep.bp", ep_funcs, ep_saved, functions["u"], saved["u"])
+    if v_times:
+        rows = ecg_rows(v_times, v_rows, ep, conductivities, electrode_points(frame))
+        log_ecg = CsvLog(post_dir / "ecg.csv", ECG_FIELDS)
+        log_ecg.start()
+        for row in rows:
+            log_ecg.append(row)
+    else:
+        rows = []
+    plots = plots_available()
+    if plots:
         plot(columns, post_dir / "pv_loops.png")
+        if rows:
+            plot_ecg(rows, post_dir / "ecg.png", ECG_LAYOUT, title="Pseudo-ECG (sigma_b = 1)")
+    if media_available():
+        write_unloading_png(post_dir / "unloading.png", mesh, x_ed, frame)
+        if "median_activation_ms" in summary:
+            write_transfer_png(
+                post_dir / "transfer.png",
+                summary["median_activation_ms"],
+                ep,
+                ep_funcs,
+                functions,
+                {**saved, **ep_saved},
+                frame,
+            )
+        else:
+            warnings.warn("transfer.png skipped: no node activated", stacklevel=1)
 
 
 if __name__ == "__main__":

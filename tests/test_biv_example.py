@@ -654,3 +654,104 @@ def test_summarise_without_a_finite_activation_time_or_a_step_omits_those_keys()
     assert "median_activation_ms" not in summary
     one = {k: v[:1] for k, v in columns.items()}
     assert "Ta_mean_rest_kPa" not in post.summarise(one, None)
+
+
+# ---------------------------------------------------------------------------
+# post.py: electrodes, the ECG and the figures
+# ---------------------------------------------------------------------------
+
+
+def _hand_frame():
+    from beat.activation_sequence import HeartFrame
+
+    return HeartFrame(
+        apex=np.zeros(3),
+        base_center=np.array([0.09, 0.0, 0.0]),
+        lv_center=np.array([0.045, 0.0, 0.0]),
+        rv_center=np.array([0.045, 0.03, 0.0]),
+        long_axis=np.array([1.0, 0.0, 0.0]),
+        septal=np.array([0.0, 1.0, 0.0]),
+        anterior=np.array([0.0, 0.0, 1.0]),
+        length=0.09,
+    )
+
+
+def test_electrodes_sit_where_the_table_says():
+    """Each electrode is at the (height fraction, angle, radius) of ``post.ELECTRODES``,
+    read back through the frame's own ``coordinates``."""
+    frame = _hand_frame()
+    points = post.electrode_points(frame)
+
+    assert set(points) == set(post.ELECTRODES) and len(points) == 10
+    for name, (height, angle, radius) in post.ELECTRODES.items():
+        z, a, r = frame.coordinates(points[name])
+        np.testing.assert_allclose([z[0], a[0], r[0]], [height, angle, radius], atol=1e-9)
+
+
+def test_ecg_rows_have_the_twelve_leads(monkeypatch):
+    """One row per saved time: ``t_ms`` and the twelve leads, in ``twelve_lead()``'s
+    order, from the electrodes' potentials (here fixed, in place of beat's solve)."""
+    from mpi4py import MPI
+
+    import beat.ecg
+    import dolfinx
+
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
+    space = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
+    f0 = dolfinx.fem.Function(space)
+    f0.interpolate(
+        lambda x: np.vstack([np.ones(x.shape[1]), np.zeros(x.shape[1]), np.zeros(x.shape[1])]),
+    )
+    ep = types.SimpleNamespace(mesh=mesh, f0=f0)
+    names = list(post.ELECTRODES)
+    potentials = {name: float(k) for k, name in enumerate(names)}
+
+    class Fixed:
+        def __init__(self, recovery, points):
+            assert set(points) == set(names)
+
+        def __call__(self):
+            return potentials
+
+    monkeypatch.setattr(beat.ecg, "ElectrodePotentials", Fixed)
+    points = {name: np.array([2.0 + k, 0.0, 0.0]) for k, name in enumerate(names)}
+    v = np.zeros(dolfinx.fem.functionspace(mesh, ("P", 1)).dofmap.index_map.size_local)
+    conductivities = {"g_il": 1.0, "g_it": 0.5, "g_el": 4.0, "g_et": 6.0, "chi": 140000.0}
+
+    rows = post.ecg_rows([0.0, 1.0], [v, v + 1], ep, conductivities, points)
+
+    assert [row["t_ms"] for row in rows] == [0.0, 1.0]
+    for row in rows:
+        assert list(row) == ["t_ms", *beat.ecg.twelve_lead().names]
+    expected = beat.ecg.twelve_lead().leads(potentials)
+    assert rows[0]["II"] == pytest.approx(float(expected["II"]))
+
+
+def test_transfer_png_renders(tmp_path):
+    """Four panels, two colour ranges, one small PNG."""
+    pytest.importorskip("pyvista")
+    pytest.importorskip("imageio")
+    import pyvista
+
+    views = importlib.import_module("circulation_biv.views")
+
+    def cube(scale):
+        grid = pyvista.ImageData(dimensions=(6, 6, 6), spacing=(0.2, 0.2, 0.2))
+        grid.point_data["f"] = scale * np.asarray(grid.points[:, 0])
+        return grid
+
+    path = tmp_path / "transfer.png"
+    views.transfer_png(
+        path,
+        [
+            ("S, EP", cube(1.0), "f"),
+            ("S, mechanics", cube(0.9), "f"),
+            ("lmbda, EP", cube(2.0), "f"),
+            ("lmbda, mechanics", cube(1.8), "f"),
+        ],
+        view_up=(0.0, 0.0, 1.0),
+        normal=(1.0, 0.0, 0.0),
+        origin=(0.5, 0.5, 0.5),
+    )
+
+    assert path.exists() and path.stat().st_size < 300_000

@@ -468,6 +468,43 @@ def figure(path: Path, panels: Sequence[Panel]) -> None:
     fig.savefig(path, dpi=150)
 
 
+def plot_ecg(
+    rows: Sequence[Mapping[str, float]],
+    path: Path,
+    layout: Sequence[Sequence[str]],
+    *,
+    title: str = "Pseudo-ECG",
+) -> None:
+    """The leads of ``layout`` (one tuple of lead names per row) over time, from ``rows``
+    (``t_ms`` and one column per lead), each on its own y-axis (a shared scale flattens
+    the small leads), with a shared time axis. Uses matplotlib's ``Figure`` API, with no
+    pyplot."""
+    from matplotlib.figure import Figure
+
+    t = np.array([row["t_ms"] for row in rows])
+    fig = Figure(figsize=(12.0, 6.5), layout="constrained")
+    axes = fig.subplots(len(layout), len(layout[0]), sharex=True, sharey=False)
+    for r, leads in enumerate(layout):
+        for c, lead in enumerate(leads):
+            ax = axes[r, c]
+            ax.axhline(0.0, color=GRID, linewidth=1.0)
+            ax.plot(t, [row[lead] for row in rows], color=SERIES, linewidth=1.5)
+            ax.set_title(lead, loc="left", fontsize=10, color=INK)
+            ax.grid(True, color=GRID, linewidth=0.6)
+            ax.set_axisbelow(True)
+            for side in ("top", "right"):
+                ax.spines[side].set_visible(False)
+            for side in ("left", "bottom"):
+                ax.spines[side].set_color(INK_SECONDARY)
+            ax.tick_params(colors=INK_SECONDARY, labelcolor=INK_SECONDARY, labelsize=8)
+            if c == 0:
+                ax.set_ylabel("potential (scaled)", color=INK_SECONDARY, fontsize=8)
+            if r == len(layout) - 1:
+                ax.set_xlabel("t (ms)", color=INK_SECONDARY)
+    fig.suptitle(title, x=0.0, ha="left", fontsize=11, color=INK)
+    fig.savefig(path, dpi=150)
+
+
 def media_available() -> bool:
     """Whether pyvista and imageio can be imported; if not, a warning says the media are
     skipped."""
