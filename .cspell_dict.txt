@@ -645,3 +645,4 @@ unrotated
 clims
 imread
 vtkmodules
+colours

@@ -928,6 +928,40 @@ def test_clip_gif_refuses_a_wide_window(tmp_path):
         )  # fmt: skip
 
 
+def test_write_gif_shares_one_palette_of_at_most_the_colours(tmp_path):
+    """The GIF's frames together hold at most ``colours`` colours (one palette), keep their
+    number, order and size, and a colour every frame shows, as a colour bar's, is kept."""
+    pytest.importorskip("pyvista")
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    views = importlib.import_module("circulation_biv.views")
+    rng = np.random.default_rng(0)
+    bar = (253, 231, 37)
+    images = []
+    for k in range(3):
+        image = (rng.random((20, 30, 3)) * 255).astype(np.uint8)
+        image[:, :4] = bar
+        image[:, -4:] = (80 * k, 0, 0)  # tells the frames apart
+        images.append(image)
+    path = tmp_path / "x.gif"
+    views.write_gif(path, images, fps=8, colours=16)
+    with Image.open(path) as gif:
+        assert gif.n_frames == 3 and gif.size == (30, 20)
+        frames = []
+        for k in range(3):
+            gif.seek(k)
+            frames.append(np.asarray(gif.convert("RGB")).astype(int))
+    colours = np.unique(np.concatenate([f.reshape(-1, 3) for f in frames]), axis=0)
+    assert len(colours) <= 16
+    for frame in frames:
+        assert (np.abs(frame[:, :4] - bar) <= 2).all()
+    reds = [frame[:, -4:, 0].mean() for frame in frames]
+    assert reds[0] < reds[1] < reds[2]
+    with pytest.raises(ValueError, match="frame"):
+        views.write_gif(tmp_path / "y.gif", [], fps=8)
+
+
 def test_clip_gif_keeps_the_heart_clear_of_the_colour_bars(tmp_path):
     """In every frame, the window's columns between each colour bar and the scene box hold
     only the background over the bars' height: neither half reaches into a bar, even in

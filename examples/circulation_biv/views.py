@@ -159,9 +159,16 @@ def unloading_png(
     return path
 
 
-#: The GIF's window in pixels (at most 640 wide, :data:`demo_io.MAX_GIF_WIDTH`).
-GIF_SIZE = (640, 520)
+#: The GIF's window in pixels (at most 640 wide, :data:`demo_io.MAX_GIF_WIDTH`). The two
+#: halves side by side are framed by the width, so a lower window only drops white space
+#: above and below them, which costs the file little.
+GIF_SIZE = (640, 360)
 GIF_BYTES = 2_000_000
+#: The number of colours of the GIF's one palette, shared by every frame (:func:`write_gif`).
+#: With Pillow's own palette per frame, 256 colours each, 50 frames of a 500 ms run at
+#: ``--ep-refine 2`` took 1.64 MB at 640 x 520, which would put a 1000 ms beat (100 frames)
+#: over 2 MB; in one palette of 128 they took 0.79 MB, at 640 x 360 too.
+GIF_COLOURS = 128
 #: The outline of the rest configuration, in grey.
 OUTLINE = "#8c8c8c"
 #: The GIF camera's vertical view angle, in degrees (VTK's default).
@@ -270,6 +277,38 @@ def frame_scene(
     return focal + distance * n, focal, u
 
 
+def write_gif(
+    path: Path,
+    images: Sequence[np.ndarray],
+    fps: int,
+    colours: int = GIF_COLOURS,
+) -> None:
+    """Write ``images`` (RGB arrays ``(height, width, 3)`` of ``uint8``) to ``path`` as a GIF
+    that loops, at ``fps`` frames per second, every frame in one palette of ``colours``
+    entries, the median cut of all the frames together, without dithering."""
+    from PIL import Image
+
+    frames = [Image.fromarray(np.ascontiguousarray(np.asarray(im)[..., :3])) for im in images]
+    if not frames:
+        raise ValueError("a GIF needs at least one frame")
+    together = Image.fromarray(np.concatenate([np.asarray(f) for f in frames], axis=0))
+    palette = together.quantize(
+        colors=colours,
+        method=Image.Quantize.MEDIANCUT,
+        dither=Image.Dither.NONE,
+    )
+    quantized = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    quantized[0].save(
+        path,
+        format="GIF",
+        save_all=True,
+        append_images=quantized[1:],
+        duration=round(1000 / fps),
+        loop=0,
+    )
+
+
 def clip_gif(
     path: Path,
     ep_frames: HalfFrames,
@@ -298,7 +337,8 @@ def clip_gif(
     mirrored. ``frame(i)``, if given, is frame ``i``'s caption, bottom right. Two vertical
     colour bars stand at the window's edges (:data:`BAR_X`), and the camera
     (:func:`frame_scene`) frames every point of every frame in the box between them
-    (:data:`SCENE_HALF`), so neither bar covers the heart.
+    (:data:`SCENE_HALF`), so neither bar covers the heart. The frames are written by
+    :func:`write_gif`, in one palette.
     """
     if size[0] > 640:
         raise ValueError(f"a GIF is at most 640 px wide, not {size[0]}")
@@ -404,8 +444,7 @@ def clip_gif(
                 name=f"title{k}",
             )
             title.prop.justification_horizontal = "center"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        plotter.open_gif(str(path), fps=fps)
+        images: list[np.ndarray] = []
         for i in range(n_frames):
             for surface, dofs, rest, name, values, us, turned, _ in halves:
                 surface.points = place((rest + np.asarray(us[i]))[dofs], turned)
@@ -413,9 +452,13 @@ def clip_gif(
             if frame is not None:
                 plotter.add_text(frame(i), position="lower_right", font_size=9, name="caption")
             plotter.renderer.reset_camera_clipping_range()
-            plotter.write_frame()
+            image = plotter.screenshot(return_img=True)
+            if image is None:  # pyvista returns it, with return_img=True
+                raise RuntimeError("pyvista returned no image of the frame")
+            images.append(np.asarray(image))
     finally:
         plotter.close()
         del plotter
+    write_gif(path, images, fps)
     if path.stat().st_size > GIF_BYTES:
         warnings.warn(f"{path} is {path.stat().st_size} bytes, over 2 MB", stacklevel=2)
