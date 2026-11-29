@@ -38,9 +38,9 @@ agrees with the uninterrupted run at round-off, not bit for bit.
 The cell model is ToR-ORd + Land composed from odezoo and split in two at
 the zeta states (``examples/odefiles/composed.py``, as the slab's default). Land's
 calibration is :data:`odefiles.composed.LAND_CALIBRATION` with ``Tref`` multiplied by
-``--tref``, by default 3. At ``--tref 1`` the LV's isovolumic peak stays about 2 mmHg
-below aortic pressure and it does not eject in the first beat; the RV does (measured
-with the earlier hand-made model).
+``--tref``, by default 4 (:data:`TREF_SCALE`, which records the sweep that chose it). At
+``--tref 1`` the LV's isovolumic peak stays about 2 mmHg below aortic pressure and it does
+not eject in the first beat; the RV does (measured with the earlier hand-made model).
 
 Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.results`):
 
@@ -211,12 +211,20 @@ QUAD_DEGREE = 6
 
 PERIOD = 1000.0  # ms: one beat, the circuit's RR = 1 / HR and ToR-ORd's pacing period
 
-#: The default ``--tref``, the scale of Land's ``Tref`` in ``LAND_CALIBRATION``. physcardems'
-#: eLife calibration scales its ``Tref`` by 3 (``src/physcardems/parameters.py``,
-#: ``LAND_SCALES``). At ``--tref 1`` the LV's isovolumic peak stayed about 2 mmHg below
-#: aortic pressure with the earlier hand-made model, so its aortic valve did not open in
-#: the first beat.
-TREF_SCALE = 3.0
+#: The default ``--tref``, the scale of Land's ``Tref`` in ``LAND_CALIBRATION``: the
+#: smallest of 3, 4, 5 and 6 under which both ventricles' ``outflow_margin_mmHg`` (the
+#: largest ``p - p_out``) reach 5 mmHg in the first beat. Swept on 2026-11-29 at fa23b9b,
+#: 500 ms each, with the defaults (``durrer``, ``--ep-refine 2``, the composed model), as
+#: ``--tref``: LV / RV margin in mmHg, LV / RV peak pressure in mmHg.
+#:
+#: - 3: 4.999 / 4.756, 105.5 / 24.1 (physcardems' eLife scale, ``LAND_SCALES``)
+#: - 4: 5.663 / 5.183, 108.7 / 24.6
+#: - 5: 6.137 / 5.482, 110.6 / 24.9
+#: - 6: 6.497 / 5.707, 111.8 / 25.1
+#:
+#: Both ventricles eject under all four. Earlier, with the hand-made model and synchronous
+#: activation, the LV's aortic valve did not open in the first beat at ``--tref 1``.
+TREF_SCALE = 4.0
 DT_MECH = 2.0  # ms, the demo's; the default of --dt-mech
 SCHEMES = ("monolithic", "segregated", "stabilized")
 #: ``durrer``: Durrer's endocardial activation sequence (beat's ``EndocardialActivation``)
@@ -384,7 +392,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=float,
         default=TREF_SCALE,
         help="Scale of Land's Tref in the composed model's calibration, 120 kPa (default: "
-        "%(default)s, physcardems' eLife scale).",
+        "%(default)s, the smallest of 3-6 under which both outflow margins reach 5 mmHg).",
     )
     parser.add_argument(
         "--save-every",
