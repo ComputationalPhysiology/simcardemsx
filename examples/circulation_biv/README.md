@@ -42,8 +42,9 @@ python3 post.py --output-dir output/showcase --media --media-dir media
 - The mean active tension peaks at 109 kPa and is 0.06 kPa at rest.
 - EP mesh: 28 629 nodes and 139 904 cells, with a mean edge length of 2.32 mm, against
   the mechanics mesh's 709 nodes. The calibrated conductivities (`summary.json`'s
-  `ep_mesh`) give a plane wave 0.601 mm/ms along the fibres and 0.301 across, against
-  targets of 0.6 and 0.3.
+  `ep_mesh`) give a plane wave 0.601 mm/ms along the fibres and 0.301 across on the
+  calibration slab, against targets of 0.6 and 0.3 (the velocities on the BiV itself are
+  not measured; see the set-up).
 - The run took 1266 s on one process with four threads in the cell step: 128 s of set-up,
   282 s in the cell models, 141 s in the monodomain PDE and 548 s in the mechanics
   (`timings.json`).
@@ -56,12 +57,39 @@ python3 post.py --output-dir output/showcase --media --media-dir media
 
 ![The unloaded and end-diastolic surfaces](media/biv_unloading.png)
 
-The prestress is not exact. The unloaded volumes are 71.4 mL (LV) and 59.5 mL (RV). The
-end-diastolic volumes are 108.9 and 75.0 mL, at the end-diastolic pressures of the
-circuit, 17.07 and 4.43 mmHg. Inflating the unloaded mesh back to those volumes takes
-13.89 and 4.08 mmHg, and the inflated surface is up to 4.72 mm from the end-diastolic one
-(`unloading` in `post/summary.json`, and the last figure). The run starts from the
-inflated state, and the figure shows the difference.
+The unloaded volumes are 71.4 mL (LV) and 59.5 mL (RV). The end-diastolic volumes are
+108.9 and 75.0 mL, at the end-diastolic pressures of the circuit, 17.07 and 4.43 mmHg.
+Inflating the unloaded mesh back to those volumes takes 13.89 and 4.08 mmHg, and the
+inflated surface is up to 4.72 mm from the end-diastolic one (`unloading` in
+`post/summary.json`, and the last figure). The run starts from the inflated state, and
+the figure shows the difference.
+
+Most of that error is not the prestress. It comes from how the cavity volumes are
+measured. After the rotation the base plane lies at x = 26.5 mm, so the LV and RV
+endocardia are open surfaces whose rims lie 26.5 mm from the origin. pulse's cavity
+volume is the divergence-theorem volume about the origin. It is the closed cavity's
+volume, and the cavity load a pure pressure, only when the open rim lies in a plane
+through the origin. Here it does not, so the cavity load is a pressure plus a load on the
+base rim, and the volumes are not the closed cavity volumes. Measured on the cached
+geometry, the closed volumes taken with the base plane shifted to the origin:
+
+| | LV | RV |
+| --- | --- | --- |
+| End-diastolic volume, origin-based / closed (mL) | 108.9 / 123.5 | 75.0 / 97.4 |
+| Unloaded volume, origin-based / closed (mL) | 71.4 / 80.5 | 59.5 / 78.7 |
+| Inflation's volume change, closed / origin-based | 1.145 | 1.209 |
+
+Re-inflating the cached prestress with the base plane at the origin brings the
+re-inflation error down from 4.72 to 0.42 mm, and the pressures to 14.43 and 4.20 mmHg
+(13.89 and 4.08 as the run has it), against the end-diastolic 17.07 and 4.43 mmHg.
+
+So the volumes this run reports (and the circuit sees) are 15 to 22 mL below the closed
+cavity volumes at end diastole, and its volume changes are mis-scaled by about 15 to
+20 %. The cavity pressures are the constraint's multipliers, not the wall pressure alone.
+The remaining gap in the LV pressure is a question for pulse's `PrestressProblem`. The
+frame predates the showcase: the example on `main`, and pulse's `monolithic_3d0d_biv.py`
+demo that it follows, have the same one. Moving the mesh so that its base plane passes
+through the origin is a follow-up.
 
 ### The choice of `Tref`
 
@@ -78,8 +106,8 @@ ran at the same time, so their wall times are inflated by contention and left ou
 | 5 | 6.137 | 5.482 | 110.6 | 24.9 |
 | 6 | 6.497 | 5.707 | 111.8 | 25.1 |
 
-Both ventricles eject under all four. 3 is physcardems' eLife scale, and misses the
-5 mmHg margin by a hair.
+Both ventricles eject under all four. 3 is physcardems' eLife scale. Under it the LV
+misses the 5 mmHg margin by a hair (4.999 mmHg), and the RV by 0.24 mmHg (4.756).
 
 ## The set-up
 
@@ -97,9 +125,13 @@ Both ventricles eject under all four. 3 is physcardems' eLife scale, and misses 
    slab's default (`examples/odefiles/composed.py`). Every node starts from the steady
    state of its cell type, paced for 200 beats at 1000 ms with the unsplit model (cached
    under `meshes/ukb_mean_ed_clipped/cache/`).
-6. **Conductivities**: calibrated on a slab of the EP mesh's mean edge length so that a
-   plane wave travels at 0.6 mm/ms along the fibres and 0.3 across, to 2 %. The inputs
-   and the result are in `ep_r<n>/calibration.json`.
+6. **Conductivities**: calibrated so that a plane wave travels at 0.6 mm/ms along the
+   fibres and 0.3 across, to 2 %, on beat's calibration slab of cubes whose side h is the
+   EP mesh's mean edge length, 2.32 mm. The inputs and the result are in
+   `ep_r<n>/calibration.json`. The velocities hold on that slab, not on the BiV: the
+   slab's mean edge is about 23 % longer than the EP mesh's, and at this resolution the
+   velocity depends strongly on the mesh size, so the BiV's own velocities, which are not
+   measured, are likely higher.
 7. **Activation**: Durrer's endocardial sequence (beat's `EndocardialActivation`, with its
    root sites, an endocardial velocity of 2 mm/ms and a height of 0.85), stimulating the
    monodomain PDE once per beat. The anterior direction of beat's heart frame points at
@@ -122,17 +154,26 @@ uninterrupted run at round-off, not bit for bit. The steady states and the calib
 stay on numpy, since the first is compiled by numba and the second's slab has about 200
 nodes.
 
-**The consistent mass.** The monodomain model keeps beat's consistent mass matrix. The
-PDE is about 3 % of EP's time (5 against 167 ms per step in a probe), so lumping it would
-gain little, and it would move the calibrated velocities, which are measured under the
-consistent mass. The price is that `v` undershoots ahead of the wave front. In this run
-the lowest `v` over the EP nodes, over the first 100 ms, is -118.9 mV at 54 ms at a node
-that has not yet fired, against a resting potential of -89.9 mV: 29 mV below rest.
+**The consistent mass.** The monodomain model keeps beat's consistent mass matrix. With
+the numpy cell step the PDE is about 3 % of EP's time (5 against 167 ms per step in a
+probe), so lumping it would gain little, and it would move the calibrated velocities,
+which are measured under the consistent mass. With the C step on four threads the PDE is
+a larger share: in the showcase run it took 141 s against 282 s in the cell models, about
+a third of EP's time. `v` undershoots ahead of the wave front, and on a mesh this coarse
+the consistent mass is the likely cause. In this run the lowest `v` over the EP nodes,
+over the first 100 ms, is -118.9 mV at 54 ms at a node that has not yet fired, against a
+resting potential of about -89.8 mV (from -89.88 to -89.63 mV over the nodes): 29 mV
+below rest.
 
 **What is checked.** `post.py` draws what crosses (`biv_transfer.png`: `S` on the EP mesh
 beside what the backend received, and the stretch EP holds beside the mechanics'), and
-`log.csv` holds each crossing's volume mean on both meshes. The unloading is checked
-by the re-inflation error above (`biv_unloading.png`).
+`log.csv` holds each crossing's volume mean on both meshes. In this run the means of what
+crosses back, `Zs`, `Zw` and λ, agree on the two meshes to 6.9e-14, 6.3e-14 and 8.2e-14 of
+their peak: the average onto the mechanics mesh keeps the integral, and the interpolation
+onto the nested EP mesh is exact. The means of what crosses forward, `S` and `W`, agree to
+0.46 % and 0.42 % of their peak, since the forward transfer samples the field at the
+mechanics' quadrature points. The unloading is checked by the re-inflation error above
+(`biv_unloading.png`).
 
 **Known inconsistencies.** EP's fibres are LDRB on the EP mesh. The mechanics' are LDRB on
 the end-diastolic mesh, pushed forward by the unloading displacement, so they differ
@@ -171,8 +212,13 @@ python3 post.py --output-dir output
 
 The mesh, the circulation's operating point and the prestress are cached in
 `meshes/ukb_mean_ed_clipped/`, and each EP mesh with its calibration in `ep_r<n>/` there.
-Delete that folder after changing the mesh resolution or the heart rate, and `ep_r<n>/`
-after changing the cell model or the calibration's targets.
+Delete that folder after changing the mesh resolution or the heart rate. The EP mesh
+records its LDRB angles and layer sizes, and a run refuses a cached one built with other
+ones, or one that is not nested in the unloaded mechanics mesh, naming the folder: delete
+`ep_r<n>/` after changing the LDRB angles, the layer sizes or the unloaded mesh (a new
+prestress, say). The calibration needs no deleting: it is recomputed when its inputs
+change (the cell model, the steady state, the mesh size or the targets), and every
+`--tref` shares it, since EP does not read Land's `Tref`.
 
 ## The other activations
 
@@ -197,10 +243,13 @@ changed. Cell conductivities and the PDE are unused by `re-`.
 
 Besides the files every application writes (`results.h5`, `log.csv`, checkpoints,
 `run.json`), it writes `pv_loops.png`, with the pressure-volume loops and the
-pressures, volumes and tension over time, and `summary.json`, which has each
-ventricle's volume range, the intervals in which its outflow valve is open, the volume
-ejected in each and the margin by which the valve opened (`outflow_margin_mmHg`), the
-drift in total blood volume, the EP mesh and its calibration, and `unloading.json`'s
-numbers. `post.py` adds the activation span and median, the pseudo-ECG, the EP fields and
-the two figures. `post.py --media --media-dir media` writes the images above and
-`provenance.json`.
+pressures, volumes and tension over time, `unloading.json` (a fresh run only) with the
+unloaded and end-diastolic volumes and the re-inflation, and `summary.json`, which has
+each ventricle's volume range, the intervals in which its outflow valve is open, the
+volume ejected in each and the margin by which the valve opened (`outflow_margin_mmHg`),
+the drift in total blood volume, the resting tension (`Ta_mean_rest_kPa`), and the EP mesh
+and its calibration. `post.py` writes `post/summary.json`, which adds the activation span
+and median and `unloading.json`'s numbers (`unloading`), and the pseudo-ECG, the EP
+fields and the two figures. `post.py --media --media-dir media` writes the images above
+and `provenance.json`. In `log.csv`'s row at t = 0, `S_mean_mech` and `W_mean_mech` are 0:
+the first forward transfer comes after it.

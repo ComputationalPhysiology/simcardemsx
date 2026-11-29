@@ -25,8 +25,10 @@ EP runs on a mesh of its own (``ep_mesh.py``): the unloaded mechanics mesh refin
 ``--ep-refine`` times (default 2: about 28.6k nodes and 2.3 mm, against the mechanics'
 709 nodes), so the two are nested, with LDRB fibres on DG0 and ToR-ORd's endo, mid and epi
 layers. Each node runs its layer's cell type, from that type's steady state, and the
-conductivities are calibrated on the EP mesh's size so that a plane wave travels at
-0.6 mm/ms along the fibres and 0.3 across (``cells.py``). The monodomain model keeps
+conductivities are calibrated so that a plane wave travels at 0.6 mm/ms along the fibres
+and 0.3 across on beat's slab of cubes of the EP mesh's mean edge length (``cells.py``).
+The slab's mean edge is about 23 % longer than the EP mesh's, so the velocities hold on
+the slab; the BiV's own are not measured and likely higher. The monodomain model keeps
 beat's consistent mass. EP is on P1 and by default (``--ep durrer``) activated by
 Durrer's endocardial sequence (beat's ``EndocardialActivation``, its anterior direction
 towards the pulmonary valve's centroid, :func:`pv_point`), which stimulates the PDE once
@@ -66,7 +68,9 @@ Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
   and ``conservation_drift`` its relative change since ``t = 0``; ``Ta_mean_kPa`` is
   the volume mean of the backend's ``active_tension``; ``<name>_mean_ep`` and
   ``<name>_mean_mech`` are each crossing's volume mean on the EP mesh and on the
-  mechanics mesh (the transfer's evidence); ``newton_iterations`` is 0 at
+  mechanics mesh (the transfer's evidence); at ``t = 0`` the forward crossings'
+  ``S_mean_mech`` and ``W_mean_mech`` are 0, since they are the backend's inputs, which
+  the first forward transfer writes after that row; ``newton_iterations`` is 0 at
   ``t = 0``, where nothing is solved.
 - ``restart.h5`` and ``restart.json``: a checkpoint every ``--checkpoint-every`` ms and
   at the end of the run, with the scheme comparison's ``restart_recorder_<t>.npz``.
@@ -86,13 +90,16 @@ Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
   metadata with the calibrated conductivities and the velocities they give, and
   ``ep_step``, the backend and threads of this process's cell step. Per ventricle it
   also has ``outflow_margin_mmHg``, the largest ``p - p_out`` (negative if the valve
-  never opens), and ``Ta_mean_rest_kPa``, the mean ``Ta`` after the first step, before
-  the activation's tension rises. ``post.py`` adds the activation span and median from
-  the saved ``v``, and ``unloading``.
+  never opens), and at the top level ``Ta_mean_rest_kPa``, the mean ``Ta`` after the
+  first step, before the activation's tension rises. ``post.py``'s ``post/summary.json``
+  adds the activation span and median from the saved ``v``, and ``unloading``.
 - ``unloading.json`` (a fresh run only): the unloaded and end-diastolic volumes, the
   end-diastolic and inflated pressures, and ``reinflation_error_mm``, the largest
   distance between the unloaded mesh displaced by the inflation's ``u`` and the
-  end-diastolic mesh, at the P1 dofs.
+  end-diastolic mesh, at the P1 dofs. The volumes are pulse's cavity volumes about the
+  origin, which the base plane misses by 26.5 mm, so they are not the closed cavity
+  volumes, and most of the re-inflation error is the cavity load this makes, not the
+  prestress (:func:`load_geometry`, the README).
 - ``timings.json``: this process's wall time in the EP ODE step, the EP PDE step and
   the mechanics solve (as in ``slab``), plus the loop and the
   whole run, ``setup_s`` (the start of ``main`` to the start of the loop) and
@@ -529,7 +536,9 @@ def model_settings() -> dict[str, Any]:
         },
         "ep": {
             "ode_element": ["P", 1],
-            # ToR-ORd's own stimulus, with its period set to the beat; no PDE stimulus.
+            # ToR-ORd's own stimulus, with its period set to the beat. Only --ep synchronous
+            # fires it: every other mode sets its amplitude to 0 (ep_parameter_values), and
+            # durrer stimulates the PDE instead.
             "ode_parameters": {"i_Stim_Period": PERIOD},
             # The unloaded mechanics mesh refined --ep-refine times (ep_mesh.py), with LDRB
             # fibres of its own, one unit vector per cell (the mechanics' are LDRB on the
@@ -711,6 +720,11 @@ def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
     Rotated after loading, as in the demo: the folder also holds the unrotated
     ``.msh``, which is what ``from_folder`` gives back, and the sliding-base condition
     constrains ``u_x`` only.
+
+    As in the demo, the base plane is then at x = 26.5 mm, not through the origin. pulse's
+    cavity volume is the divergence-theorem volume about the origin, so with the LV and RV
+    endocardia open at the base it is not the closed cavity volume, and the cavity load is
+    not a pure pressure (the README quotes the effect). Moving the mesh is a follow-up.
     """
     target = run_settings["geometry"]["base_normal"]
     geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)

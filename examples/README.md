@@ -46,8 +46,8 @@ Its first run fetches the two cell models from odezoo, which needs network acces
 (`post.py --media`, `compare_splits.py --media`) need pyvista and imageio and render off
 screen.
 
-`--ep` selects the electrophysiology in the first three. The defaults are `monodomain` (slab),
-`durrer` (BiV) and `re+` (rodero_05). The BiV also has `synchronous`, rodero_05 `lat-stimulus`,
+`--ep` selects the electrophysiology in the slab, `rodero_05` and the BiV. The defaults are
+`monodomain` (slab), `durrer` (BiV) and `re+` (rodero_05). The BiV also has `synchronous`, rodero_05 `lat-stimulus`,
 and all three have beat's reaction-eikonal EP with (`re+`) or without (`re-`) the
 monodomain PDE. It is physics, so a restart must use the
 same one. See each application's README.
