@@ -89,10 +89,27 @@ def test_states_by_name_takes_shared_states():
     np.testing.assert_array_equal(out, [3.0, 20.0, 1.0])
 
 
+#: :func:`cells.calibrate`'s keywords in these tests, the BiV's own settings
+CALIBRATION = dict(h_mm=2.0, dt_ms=0.05, targets_mm_per_ms=(0.6, 0.3), rtol=0.02, start="Niederer")
+
+
+def _inputs(values=None, **changes):
+    kw = {**CALIBRATION, **changes}
+    return cells.calibration_inputs(
+        values or {},
+        np.zeros(2),
+        kw["h_mm"],
+        kw["dt_ms"],
+        kw["targets_mm_per_ms"],
+        rtol=kw["rtol"],
+        start=kw["start"],
+    )
+
+
 def test_calibrate_reads_its_cache(monkeypatch, tmp_path):
     path = tmp_path / "calibration.json"
     content = {"conductivities": {"g_il": 1.0}, "velocities_mm_per_ms": {}, "scales": {}, "h_mm": 2}
-    inputs = cells.calibration_inputs({}, np.zeros(2), 2.0, 0.05, (0.6, 0.3))
+    inputs = _inputs()
     fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     path.write_text(json.dumps({**content, "fingerprint": fingerprint, "inputs": inputs}))
 
@@ -101,15 +118,7 @@ def test_calibrate_reads_its_cache(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cells.calibrate_conductivities, "__call__", boom, raising=False)
     monkeypatch.setattr(cells, "calibrate_conductivities", boom)
-    got = cells.calibrate(
-        _fhn(),
-        {},
-        np.zeros(2),
-        h_mm=2.0,
-        dt_ms=0.05,
-        targets_mm_per_ms=(0.6, 0.3),
-        path=path,
-    )
+    got = cells.calibrate(_fhn(), {}, np.zeros(2), **CALIBRATION, path=path)
     assert {k: got[k] for k in content} == content
 
 
@@ -130,7 +139,7 @@ def test_calibrate_recomputes_another_fingerprint(monkeypatch, tmp_path, stored)
 
     monkeypatch.setattr(cells, "calibrate_conductivities", fake)
     args = (_fhn(), {}, np.zeros(2))
-    kw = dict(h_mm=2.0, dt_ms=0.05, targets_mm_per_ms=(0.6, 0.3), path=path)
+    kw = dict(**CALIBRATION, path=path)
     got = cells.calibrate(*args, **kw)
     assert len(calls) == 1
     assert got["conductivities"] == {"g_il": 2.0}
@@ -139,6 +148,47 @@ def test_calibrate_recomputes_another_fingerprint(monkeypatch, tmp_path, stored)
     assert len(calls) == 1
     cells.calibrate(*args, **{**kw, "h_mm": 3.0})
     assert len(calls) == 2
+
+
+def test_calibration_fingerprint_leaves_out_tref_only():
+    """Land's ``Tref`` scales only the tension, which EP does not read, so runs of
+    another ``--tref`` share the calibration; any other cell value, ``rtol`` or the start
+    moves it."""
+    reference = _inputs({"Tref": 120e3, "ca50_ref": 0.805})
+    assert _inputs({"Tref": 480e3, "ca50_ref": 0.805}) == reference
+    assert "Tref" not in reference["values"]
+    assert _inputs({"Tref": 120e3, "ca50_ref": 0.9}) != reference
+    assert _inputs({"Tref": 120e3, "ca50_ref": 0.805}, rtol=0.05) != reference
+    assert _inputs({"Tref": 120e3, "ca50_ref": 0.805}, start="Bishop") != reference
+
+
+def test_calibrate_takes_rtol_and_start_and_writes_atomically(monkeypatch, tmp_path):
+    """beat is given the settings' ``rtol`` and starting conductivities, and the file is
+    renamed into place from a temporary file in its own folder, which is gone after."""
+    from beat.conductivities import default_conductivities
+
+    seen = {}
+
+    def fake(*a, **k):
+        seen.update(k)
+        return SimpleNamespace(conductivities={}, velocities={}, scales={})
+
+    monkeypatch.setattr(cells, "calibrate_conductivities", fake)
+    replaced = []
+    real_replace = cells.os.replace
+
+    def recording_replace(src, dst):
+        replaced.append((Path(src), Path(dst)))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(cells.os, "replace", recording_replace)
+    path = tmp_path / "calibration.json"
+    settings = {**CALIBRATION, "rtol": 0.05, "start": "Bishop"}
+    cells.calibrate(_fhn(), {}, np.zeros(2), **settings, path=path)
+    assert seen["rtol"] == 0.05
+    assert seen["conductivities"] == default_conductivities("Bishop")
+    assert [(src.parent, dst) for src, dst in replaced] == [(tmp_path, path)]
+    assert sorted(tmp_path.iterdir()) == [path]
 
 
 def test_steady_states_start_from_fresh_defaults(monkeypatch, tmp_path):

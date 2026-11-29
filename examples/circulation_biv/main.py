@@ -126,8 +126,9 @@ their inputs). The EP mesh records its LDRB angles and layer sizes, and a run re
 cached one whose recipe is not its own, or which is not nested in the unloaded mechanics
 mesh (after a new prestress, say), naming the folder to delete: delete ``ep_r<n>/`` after
 changing the LDRB angles, the layer sizes or the unloaded mesh. The calibration
-(``calibration.json``) is keyed by a fingerprint of its inputs and recomputes itself when
-they change (:func:`cells.calibrate`).
+(``calibration.json``) is keyed by a fingerprint of its inputs, all but Land's ``Tref``,
+which EP does not read, and recomputes itself when they change (:func:`cells.calibrate`),
+so it needs no deleting.
 
 Generating the mesh needs ``ukb-atlas`` (with pyvista, for the clipping) and
 ``fenicsx-ldrb``, and building an EP mesh needs ``fenicsx-ldrb``; install them by hand
@@ -1535,7 +1536,8 @@ def main(argv: list[str] | None = None):
         f"Steady states of {sorted(cells.CELLTYPES)} in {time.perf_counter() - start:.1f} s",
     )
     check_mechanics_at_rest(steady, full_model, modules.mechanics)
-    targets = ep_settings["calibration"]["targets_mm_per_ms"]
+    calibration_settings = ep_settings["calibration"]
+    targets = calibration_settings["targets_mm_per_ms"]
     start = time.perf_counter()
     calibration = cells.calibrate(
         full_model,
@@ -1544,6 +1546,8 @@ def main(argv: list[str] | None = None):
         h_mm=ep.metadata["h_mm"],
         dt_ms=run_settings["dt_ep"],
         targets_mm_per_ms=(targets["longitudinal"], targets["transverse"]),
+        rtol=calibration_settings["rtol"],
+        start=calibration_settings["start"],
         path=ep_mesh_folder(args.ep_refine) / CALIBRATION_FILE,
     )
     logger.info(

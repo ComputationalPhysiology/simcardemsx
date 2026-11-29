@@ -15,6 +15,7 @@ import hashlib
 import importlib.metadata
 import json
 import logging
+import os
 import sys
 import time
 from collections.abc import Mapping
@@ -126,15 +127,33 @@ def states_by_name(full_states: np.ndarray, full_model, module) -> np.ndarray:
     return out
 
 
-def calibration_inputs(values, endo_states, h_mm, dt_ms, targets_mm_per_ms) -> dict:
-    """What :func:`calibrate`'s result depends on, as plain JSON values."""
+#: Cell values :func:`calibrate`'s result does not depend on, so its fingerprint leaves
+#: them out: Land's ``Tref`` only scales the tension, which no EP state reads (the unsplit
+#: model's states are bit for bit the same at any ``Tref``), so runs of every ``--tref``
+#: share one calibration.
+NOT_READ_BY_EP = ("Tref",)
+
+
+def calibration_inputs(
+    values,
+    endo_states,
+    h_mm,
+    dt_ms,
+    targets_mm_per_ms,
+    *,
+    rtol: float,
+    start: str,
+) -> dict:
+    """What :func:`calibrate`'s result depends on, as plain JSON values: ``values``
+    without :data:`NOT_READ_BY_EP`, and the rest as given."""
     return {
-        "values": {k: float(v) for k, v in values.items()},
+        "values": {k: float(v) for k, v in values.items() if k not in NOT_READ_BY_EP},
         "endo_states": [float(x) for x in np.asarray(endo_states).ravel()],
         "h_mm": float(h_mm),
         "dt_ms": float(dt_ms),
         "targets_mm_per_ms": [float(x) for x in targets_mm_per_ms],
-        "start": "Niederer",
+        "rtol": float(rtol),
+        "start": start,
     }
 
 
@@ -146,35 +165,48 @@ def calibrate(
     h_mm: float,
     dt_ms: float,
     targets_mm_per_ms: tuple[float, float],
+    rtol: float,
+    start: str,
     path: Path,
 ) -> dict:
     """Conductivities that give a plane wave the target velocities along and across the
-    fibres (``beat.conduction_velocity.calibrate_conductivities``, starting from
-    Niederer's), measured on a slab of mesh size ``h_mm`` with the endocardial cell.
+    fibres within ``rtol`` (``beat.conduction_velocity.calibrate_conductivities``, starting
+    from ``beat.conductivities.default_conductivities(start)``), measured on a slab of mesh
+    size ``h_mm`` with the endocardial cell.
 
     Written to ``path`` and returned as ``{"conductivities", "velocities_mm_per_ms",
     "scales", "h_mm"}``, the conductivities as floats in SI base units. An existing
     ``path`` holds a ``fingerprint`` of the inputs (:func:`calibration_inputs`: the cell
-    values, the endocardial states, ``h_mm``, ``dt_ms``, the targets and the starting
-    conductivities), beside them under ``inputs``. A ``path`` with the same fingerprint is
-    the cache and is returned as it is; one with another fingerprint, or none, is
-    recomputed and overwritten, with a log line, and the wall time is logged.
+    values but :data:`NOT_READ_BY_EP`, the endocardial states, ``h_mm``, ``dt_ms``, the
+    targets, ``rtol`` and ``start``), beside them under ``inputs``. A ``path`` with the
+    same fingerprint is the cache and is returned as it is; one with another fingerprint,
+    or none, is recomputed and overwritten, with a log line, and the wall time is logged.
+    The file is written to a temporary file of this process's in the same folder and
+    renamed, so a concurrent run never reads it half written.
     """
     path = Path(path)
-    inputs = calibration_inputs(values, endo_states, h_mm, dt_ms, targets_mm_per_ms)
+    inputs = calibration_inputs(
+        values,
+        endo_states,
+        h_mm,
+        dt_ms,
+        targets_mm_per_ms,
+        rtol=rtol,
+        start=start,
+    )
     fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     if path.is_file():
         stored = json.loads(path.read_text())
         if stored.get("fingerprint") == fingerprint:
             return stored
         logger.info(f"{path} was calibrated from other inputs, calibrating again")
-    start = time.perf_counter()
+    started = time.perf_counter()
     parameters = np.array(cell_parameters(model, values, CELLTYPES["endo"]))
     parameters[model.parameter["i_Stim_Amplitude"]] = 0.0
     result = calibrate_conductivities(
         *targets_mm_per_ms,
-        conductivities=default_conductivities("Niederer"),
-        rtol=0.02,
+        conductivities=default_conductivities(start),
+        rtol=rtol,
         fun=getattr(model, EP_SCHEME),
         init_states=endo_states,
         parameters=parameters,
@@ -192,7 +224,12 @@ def calibrate(
         "fingerprint": fingerprint,
         "inputs": inputs,
     }
-    logger.info(f"Calibrated the conductivities in {time.perf_counter() - start:.1f} s")
+    logger.info(f"Calibrated the conductivities in {time.perf_counter() - started:.1f} s")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(out, indent=2) + "\n")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(out, indent=2) + "\n")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return out
