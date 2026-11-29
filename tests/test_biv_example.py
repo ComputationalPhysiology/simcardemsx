@@ -771,3 +771,158 @@ def test_transfer_png_renders(tmp_path):
     )
 
     assert path.exists() and path.stat().st_size < 300_000
+
+
+# ---------------------------------------------------------------------------------------
+# post.py --media: the clipped GIF, the copies and the provenance
+
+
+def _halves(n_frames=3):
+    """Two unit-cube grids as ``clip_gif``'s halves, with random scalars and displacements."""
+    pyvista = pytest.importorskip("pyvista")
+    rng = np.random.default_rng(0)
+
+    def half(name):
+        grid = pyvista.ImageData(dimensions=(5, 5, 5), spacing=(0.25, 0.25, 0.25))
+        grid = grid.cast_to_unstructured_grid()
+        n = grid.n_points
+        values = [rng.random(n) for _ in range(n_frames)]
+        us = [0.01 * i * rng.random((n, 3)) for i in range(n_frames)]
+        return grid, np.array(grid.points), name, values, us
+
+    return half("v [mV]"), half("|u| [mm]")
+
+
+def _frame():
+    return types.SimpleNamespace(
+        long_axis=np.array([0.0, 0.0, 1.0]),
+        anterior=np.array([1.0, 0.0, 0.0]),
+        lv_center=np.array([0.5, 0.5, 0.5]),
+    )
+
+
+def _fake_run(tmp_path, names=("pv_loops", "ecg", "transfer", "unloading")):
+    run = tmp_path / "run"
+    (run / "post").mkdir(parents=True)
+    (run / "config.resolved.toml").write_text('ep_mode = "durrer"\n')
+    for name in names:
+        (run / "post" / f"{name}.png").write_bytes(name.encode())
+    return run
+
+
+def test_biv_media_skip_without_pyvista(tmp_path, monkeypatch):
+    run, media = _fake_run(tmp_path), tmp_path / "media"
+    monkeypatch.setitem(sys.modules, "pyvista", None)
+    with pytest.warns(UserWarning, match="pyvista is not available: the media are skipped"):
+        post.write_media(media, None, None, [], _frame(), run, ["post.py", "--media"])
+    assert not media.exists()
+
+
+def test_biv_media_takes_the_provenance_first(tmp_path, monkeypatch):
+    run, media = _fake_run(tmp_path), tmp_path / "media"
+    seen = []
+
+    def drawing_provenance():
+        seen.append(sorted(p.name for p in media.glob("*")) if media.exists() else [])
+        return {"git_commit": "abc123", "git_dirty": False}
+
+    def clip_gif(path, *args, **kwargs):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"gif")
+
+    views = types.SimpleNamespace(clip_gif=clip_gif)
+    monkeypatch.setattr(post, "media_available", lambda: True)
+    monkeypatch.setattr(post, "drawing_provenance", drawing_provenance)
+    monkeypatch.setattr(post, "_views", lambda: views)
+    post.write_media(
+        media, ("g", 0, "v", [0, 0], [0, 0]), ("g", 0, "u", [0, 0], [0, 0]), [0.0, 10.0],
+        _frame(), run, ["post.py", "--media"],
+    )  # fmt: skip
+    assert seen == [[]]
+    assert (media / "biv_clip.gif").read_bytes() == b"gif"
+    for name in ("pv_loops", "ecg", "transfer", "unloading"):
+        assert (media / f"biv_{name}.png").read_bytes() == name.encode()
+    data = json.loads((media / "provenance.json").read_text())
+    assert data["provenance"]["git_commit"] == "abc123"
+    assert "circulation_biv" in data["runs"]
+
+
+def test_biv_media_skips_a_figure_the_run_did_not_draw(tmp_path, monkeypatch):
+    run, media = _fake_run(tmp_path, names=("pv_loops",)), tmp_path / "media"
+    monkeypatch.setattr(post, "media_available", lambda: True)
+    monkeypatch.setattr(post, "_views", lambda: types.SimpleNamespace(clip_gif=lambda *a, **k: 0))
+    post.write_media(
+        media,
+        ("g", 0, "v", [0], [0]),
+        ("g", 0, "u", [0], [0]),
+        [0.0],
+        _frame(),
+        run,
+        ["p"],
+    )
+    assert sorted(p.name for p in media.glob("*.png")) == ["biv_pv_loops.png"]
+
+
+def test_biv_media_at_most_100_frames(tmp_path, monkeypatch):
+    run, media = _fake_run(tmp_path), tmp_path / "media"
+    shown = []
+
+    def clip_gif(path, ep_frames, mech_frames, caption, **kwargs):
+        shown.append((len(ep_frames[3]), len(mech_frames[4]), caption(0)))
+
+    monkeypatch.setattr(post, "media_available", lambda: True)
+    monkeypatch.setattr(post, "_views", lambda: types.SimpleNamespace(clip_gif=clip_gif))
+    n = 250
+    values = [np.zeros(2)] * n
+    us = [np.zeros((2, 3))] * n
+    post.write_media(
+        media,
+        ("g", 0, "v", values, us),
+        ("g", 0, "u", values, us),
+        [10.0 * i for i in range(n)],
+        _frame(),
+        run,
+        ["post.py"],
+    )
+    assert shown == [(84, 84, "t = 0 ms")]  # a stride of 3 over 250 frames
+
+
+def test_biv_media_frame_times_are_the_saved_u_times_every_10_ms():
+    times = [float(t) for t in range(0, 61, 2)]
+    assert post.frame_times(times, 10.0) == [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+    assert post.frame_times([0.0, 3.0, 6.0], 10.0) == [0.0]
+    assert post.last_at_or_before([0.0, 4.0, 9.0], 8.0) == 4.0
+
+
+def test_clip_gif_renders(tmp_path):
+    """Two unit-cube grids: one small GIF, at most 640 px wide, one frame per input frame."""
+    pytest.importorskip("pyvista")
+    imageio = pytest.importorskip("imageio")
+    views = importlib.import_module("circulation_biv.views")
+    ep, mech = _halves(3)
+    path = tmp_path / "clip.gif"
+    views.clip_gif(
+        path,
+        ep,
+        mech,
+        lambda i: f"t = {i} ms",
+        view_up=(0.0, 0.0, 1.0),
+        normal=(1.0, 0.0, 0.0),
+        origin=(0.5, 0.5, 0.5),
+        clims=((0.0, 1.0), (0.0, 1.0)),
+    )
+    assert 0 < path.stat().st_size <= 2_000_000
+    shape = imageio.v3.improps(path).shape
+    assert shape[0] == 3 and shape[2] <= 640
+
+
+def test_clip_gif_refuses_a_wide_window(tmp_path):
+    pytest.importorskip("pyvista")
+    views = importlib.import_module("circulation_biv.views")
+    ep, mech = _halves(1)
+    with pytest.raises(ValueError, match="640"):
+        views.clip_gif(
+            tmp_path / "x.gif", ep, mech, None,
+            view_up=(0, 0, 1), normal=(1, 0, 0), origin=(0.5, 0.5, 0.5),
+            clims=((0, 1), (0, 1)), size=(800, 400),
+        )  # fmt: skip

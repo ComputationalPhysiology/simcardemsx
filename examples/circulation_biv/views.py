@@ -7,7 +7,8 @@ as point data, and draws them.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import warnings
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -156,3 +157,159 @@ def unloading_png(
         plotter.close()
         del plotter
     return path
+
+
+#: The GIF's window in pixels (at most 640 wide, :data:`demo_io.MAX_GIF_WIDTH`).
+GIF_SIZE = (640, 520)
+GIF_BYTES = 2_000_000
+#: The outline of the rest configuration, in grey.
+OUTLINE = "#8c8c8c"
+
+#: One half's frames: ``(grid, rest_points, scalar_name, values_per_frame, u_per_frame)``.
+#: ``grid`` is a pyvista grid built on a P1 space (``dolfinx.plot.vtk_mesh``), ``rest_points``
+#: its points ``(n, 3)``; ``values_per_frame[i]`` is the scalar ``(n,)`` and
+#: ``u_per_frame[i]`` the displacement ``(n, 3)`` at frame ``i``, both in the grid's order.
+HalfFrames = tuple[pyvista.DataSet, np.ndarray, str, Sequence[np.ndarray], Sequence[np.ndarray]]
+
+
+def _half(
+    grid: pyvista.DataSet,
+    normal: np.ndarray,
+    origin: np.ndarray,
+    keep_normal_side: bool,
+) -> tuple[pyvista.PolyData, np.ndarray]:
+    """The surface of the half of ``grid`` on one side of the plane (whole cells kept),
+    and the indices of its points in ``grid``'s order."""
+    marked = grid.copy()
+    marked.point_data["dof"] = np.arange(marked.n_points)
+    cut = marked.clip(normal=normal, origin=origin, invert=not keep_normal_side, crinkle=True)
+    surface = cut.extract_surface(algorithm="dataset_surface")
+    return surface, np.asarray(surface["dof"]).astype(int)
+
+
+def clip_gif(
+    path: Path,
+    ep_frames: HalfFrames,
+    mech_frames: HalfFrames,
+    frame: Callable[[int], str] | None,
+    *,
+    view_up: Sequence[float],
+    normal: Sequence[float],
+    origin: Sequence[float],
+    clims: tuple[tuple[float, float], tuple[float, float]],
+    fps: int = 8,
+    size: tuple[int, int] = GIF_SIZE,
+) -> None:
+    """Write a GIF of the heart cut by the plane through ``origin`` with ``normal``, in one
+    renderer, seen along ``normal`` with ``view_up`` up.
+
+    The plane cuts the reference configuration in two. The half on the opposite side of
+    ``normal`` is the fine EP mesh (``ep_frames``, coloured by its scalar over
+    ``clims[0]``), left, and the other half is the mechanics mesh (``mech_frames``,
+    ``clims[1]``), right. Both are warped by their ``u`` and drawn with a grey outline of
+    their rest configuration. The camera sits on the side ``normal`` points to, which
+    looks at the EP half's cut face. The mechanics half's cut face points away from it, so
+    that half is turned half a turn about the vertical axis through ``origin`` and set
+    beside the other: the two cut faces then show the cavities, and a point is where it
+    was, mirrored. ``frame(i)``, if given, is frame ``i``'s caption, bottom right. Two vertical
+    colour bars stand at the window's edges, clear of the heart.
+    """
+    if size[0] > 640:
+        raise ValueError(f"a GIF is at most 640 px wide, not {size[0]}")
+    n = np.asarray(normal, dtype=float)
+    n = n / np.linalg.norm(n)
+    o = np.asarray(origin, dtype=float)
+    up = np.asarray(view_up, dtype=float)
+    up = up - (up @ n) * n  # in the picture plane
+    up = up / np.linalg.norm(up)
+    right = np.cross(up, n)  # the camera at +n, looking along -n, has this to its right
+    ep_grid, mech_grid = ep_frames[0], mech_frames[0]
+    lo = np.minimum(ep_grid.points.min(0), mech_grid.points.min(0))
+    hi = np.maximum(ep_grid.points.max(0), mech_grid.points.max(0))
+    width = float((hi - lo) @ np.abs(right))
+    shift = 0.55 * width * right
+
+    def place(points: np.ndarray, turned: bool) -> np.ndarray:
+        q = points - o
+        if turned:
+            q = 2.0 * np.outer(q @ up, up) - q
+            return o + q + shift
+        return o + q - shift
+
+    halves = []
+    for (grid, rest, name, values, us), keep_normal, turned in (
+        (ep_frames, False, False),
+        (mech_frames, True, True),
+    ):
+        surface, dofs = _half(grid, n, o, keep_normal)
+        halves.append((surface, dofs, np.asarray(rest, dtype=float), name, values, us, turned))
+    plotter = pyvista.Plotter(
+        off_screen=True,
+        window_size=list(size),
+        border=False,
+        theme=pyvista.themes.DocumentTheme(),
+    )
+    try:
+        for k, (surface, dofs, rest, name, values, us, turned) in enumerate(halves):
+            surface[name] = np.zeros(len(dofs))
+            surface.points = place(rest[dofs], turned)
+            outline = surface.extract_feature_edges(
+                feature_angle=60.0,
+                boundary_edges=True,
+                non_manifold_edges=False,
+                manifold_edges=False,
+            )
+            plotter.add_mesh(outline, color=OUTLINE, line_width=1, opacity=0.6)
+            actor = plotter.add_mesh(
+                surface,
+                scalars=name,
+                clim=clims[k],
+                cmap="viridis",
+                show_scalar_bar=False,
+                **SHADING,
+            )
+            plotter.scalar_bars.add_scalar_bar(
+                title=name,
+                mapper=actor.mapper,
+                vertical=True,
+                position_x=0.02 if k == 0 else 0.88,
+                position_y=0.15,
+                width=0.08,
+                height=0.7,
+                n_labels=5,
+                fmt="%.3g",
+                title_font_size=11,
+                label_font_size=10,
+            )
+        titles = ("fine EP mesh", "mechanics mesh")
+        for k, text in enumerate(titles):
+            plotter.add_text(
+                text,
+                position=(0.22, 0.93) if k == 0 else (0.62, 0.93),
+                viewport=True,
+                font_size=9,
+                name=f"title{k}",
+            )
+        placed = np.vstack([h[0].points for h in halves])
+        centre = (placed.min(0) + placed.max(0)) / 2
+        extent = float(np.linalg.norm(placed.max(0) - placed.min(0)))
+        plotter.camera_position = [
+            tuple(centre + 1.6 * extent * n),
+            tuple(centre),
+            tuple(float(v) for v in up),
+        ]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        plotter.open_gif(str(path), fps=fps)
+        n_frames = len(halves[0][4])
+        for i in range(n_frames):
+            for surface, dofs, rest, name, values, us, turned in halves:
+                surface.points = place((rest + np.asarray(us[i]))[dofs], turned)
+                surface[name] = np.asarray(values[i])[dofs]
+            if frame is not None:
+                plotter.add_text(frame(i), position="lower_right", font_size=9, name="caption")
+            plotter.write_frame()
+    finally:
+        plotter.close()
+        del plotter
+    if path.stat().st_size > GIF_BYTES:
+        warnings.warn(f"{path} is {path.stat().st_size} bytes, over 2 MB", stacklevel=2)

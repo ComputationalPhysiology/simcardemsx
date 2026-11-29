@@ -642,3 +642,4 @@ endloop
 endfacet
 endsolid
 unrotated
+clims

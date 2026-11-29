@@ -75,7 +75,14 @@ from simcardemsx.results import (
 HERE = Path(__file__).resolve().parent
 # demo_io sits beside this example's directory, not in the installed package.
 sys.path.insert(0, str(HERE.parent))
-from demo_io import media_available, plot_ecg, plots_available, write_p1_fields  # noqa: E402
+from demo_io import (  # noqa: E402
+    drawing_provenance,
+    media_available,
+    plot_ecg,
+    plots_available,
+    write_media_provenance,
+    write_p1_fields,
+)
 from demo_io import result_functions as demo_result_functions  # noqa: E402
 
 #: The artery each ventricle ejects into: its outflow valve is open when the
@@ -569,6 +576,123 @@ def write_unloading_png(
     views.unloading_png(path, ed, unloaded, view_up=frame.long_axis)
 
 
+#: The GIF has one frame every this many ms, and at most :data:`MAX_FRAMES` of them.
+FRAME_EVERY_MS = 10.0
+MAX_FRAMES = 100
+#: The colour range of ``v`` (mV) in the GIF.
+V_RANGE = (-90.0, 40.0)
+#: The figures of ``post/`` copied into the media folder as ``biv_<name>.png``.
+MEDIA_FIGURES = ("pv_loops", "ecg", "transfer", "unloading")
+
+
+def _views():
+    from circulation_biv import views
+
+    return views
+
+
+def frame_times(saved_times: Sequence[float], every_ms: float = FRAME_EVERY_MS) -> list[float]:
+    """The times of ``saved_times`` that are whole multiples of ``every_ms``."""
+    return [float(t) for t in saved_times if abs(t / every_ms - round(t / every_ms)) < 1e-9]
+
+
+def last_at_or_before(times: Sequence[float], t: float) -> float:
+    """The last of ``times`` (sorted) at or before ``t``; ``ValueError`` if there is none."""
+    earlier = [x for x in times if x <= t + 1e-9]
+    if not earlier:
+        raise ValueError(f"nothing was saved at or before t = {t} ms")
+    return float(earlier[-1])
+
+
+def media_frames(
+    times: Sequence[float],
+    ep_funcs: Mapping[str, dolfinx.fem.Function],
+    ep_saved: Mapping[str, Mapping[float, np.ndarray]],
+    u: dolfinx.fem.Function,
+    saved_u: Mapping[float, np.ndarray],
+) -> tuple[tuple, tuple]:
+    """The GIF's two halves at ``times`` (each one a time ``u`` was saved at): the EP mesh
+    coloured by ``v`` (the last saved at or before the time) and the mechanics mesh
+    coloured by ``|u|`` (mm), both warped by ``u``, which the nested EP mesh gets by
+    interpolation. Each half is ``(grid, rest_points, scalar_name, values, displacements)``
+    (:data:`views.HalfFrames`)."""
+    import pyvista
+
+    ep_space = ep_funcs["v"].function_space
+    mech_mesh = u.function_space.mesh
+    halves = []
+    for mesh, space_name in ((ep_space.mesh, "ep"), (mech_mesh, "mech")):
+        p1 = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
+        grid = pyvista.UnstructuredGrid(*dolfinx.plot.vtk_mesh(cast(Any, p1)))
+        vector = dolfinx.fem.functionspace(mesh, ("Lagrange", 1, (mesh.geometry.dim,)))
+        halves.append((grid, vector, space_name))
+    v_times = sorted(ep_saved["v"])
+    ep_values, ep_u, mech_values, mech_u = [], [], [], []
+    (ep_grid, ep_vector, _), (mech_grid, mech_vector, _) = halves
+    u_ep, u_mech = dolfinx.fem.Function(ep_vector), dolfinx.fem.Function(mech_vector)
+    to_ep = TransferOperator(u.function_space, ep_vector)
+    to_mech = TransferOperator(u.function_space, mech_vector)
+    for t in times:
+        u.x.array[:] = saved_u[t]
+        to_ep.interpolate(u, u_ep)
+        to_mech.interpolate(u, u_mech)
+        ep_u.append(u_ep.x.array.reshape(-1, 3).copy())
+        mech_u.append(u_mech.x.array.reshape(-1, 3).copy())
+        ep_values.append(np.asarray(ep_saved["v"][last_at_or_before(v_times, t)]).copy())
+        mech_values.append(1.0e3 * np.linalg.norm(mech_u[-1], axis=1))
+    return (
+        (ep_grid, np.array(ep_grid.points), "v [mV]", ep_values, ep_u),
+        (mech_grid, np.array(mech_grid.points), "|u| [mm]", mech_values, mech_u),
+    )
+
+
+def write_media(
+    media_dir: Path,
+    ep_frames: Sequence[Any],
+    mech_frames: Sequence[Any],
+    times: Sequence[float],
+    frame: Any,
+    output_dir: Path,
+    command: Sequence[str],
+) -> None:
+    """Write ``biv_clip.gif`` (:func:`views.clip_gif`: the EP half and the mechanics half,
+    cut along the heart frame's anterior plane through the LV centre, base up), copies of
+    the run's figures in ``output_dir/post`` as ``biv_<name>.png`` (those it drew) and
+    ``provenance.json`` into ``media_dir``. ``ep_frames`` and ``mech_frames`` hold a
+    frame for each of ``times`` (:func:`media_frames`); at most :data:`MAX_FRAMES` are
+    drawn, strided. Nothing is written without pyvista and imageio."""
+    if not media_available():
+        return
+    if not len(times):
+        raise SystemExit("--media needs u saved at some time: the run saved none")
+    drawn = drawing_provenance()  # before the GIF, which would make the tree dirty itself
+    step = -(-len(times) // MAX_FRAMES)
+    keep = slice(None, None, step)
+
+    def strided(half: Sequence[Any]) -> tuple:
+        return (*half[:3], list(half[3])[keep], list(half[4])[keep])
+
+    shown_times = list(times)[keep]
+    mech = strided(mech_frames)
+    top = max((float(np.max(x)) for x in mech[3]), default=0.0)
+    media_dir.mkdir(parents=True, exist_ok=True)
+    _views().clip_gif(
+        media_dir / "biv_clip.gif",
+        strided(ep_frames),
+        mech,
+        lambda i: f"t = {shown_times[i]:.0f} ms",
+        view_up=frame.long_axis,
+        normal=frame.anterior,
+        origin=frame.lv_center,
+        clims=(V_RANGE, (0.0, top if top > 0.0 else 1.0)),
+    )
+    for name in MEDIA_FIGURES:
+        source = output_dir / "post" / f"{name}.png"
+        if source.exists():
+            shutil.copyfile(source, media_dir / f"biv_{name}.png")
+    write_media_provenance(media_dir, {"circulation_biv": output_dir}, command, drawn=drawn)
+
+
 def read_log(path: Path) -> list[dict[str, float]]:
     """``log.csv``'s rows as floats, by its own header (whose circuit columns are the
     circuit's states)."""
@@ -584,6 +708,17 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         required=True,
         help="The run's output folder (main.py's --outdir).",
+    )
+    parser.add_argument(
+        "--media",
+        action="store_true",
+        help="Also write the GIF, the figures and provenance.json into --media-dir.",
+    )
+    parser.add_argument(
+        "--media-dir",
+        type=Path,
+        default=None,
+        help="Where --media writes (default: <output-dir>/media).",
     )
     args = parser.parse_args(argv)
     if MPI.COMM_WORLD.size > 1:
@@ -681,6 +816,20 @@ def main(argv: list[str] | None = None) -> None:
             )
         else:
             warnings.warn("transfer.png skipped: no node activated", stacklevel=1)
+    if args.media:
+        times = frame_times(sorted(saved.get("u", {})))
+        if not times or "v" not in ep_saved:
+            raise SystemExit("--media needs u and v saved at some time: the run saved none")
+        ep_half, mech_half = media_frames(times, ep_funcs, ep_saved, functions["u"], saved["u"])
+        write_media(
+            folder / "media" if args.media_dir is None else args.media_dir,
+            ep_half,
+            mech_half,
+            times,
+            frame,
+            folder,
+            ["python3", "post.py", *(argv if argv is not None else sys.argv[1:])],
+        )
 
 
 if __name__ == "__main__":
