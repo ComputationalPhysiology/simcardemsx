@@ -159,3 +159,53 @@ def test_electrodes_are_read_in_metres(case_module):
 
     rows = np.loadtxt(PHYSCARDEMS_CASE / case_module.ELECTRODES, delimiter=",")
     np.testing.assert_array_equal(electrodes["RA"], 0.01 * rows[1])
+
+
+def _main():
+    sys.path.insert(0, str(EXAMPLES))
+    try:
+        return importlib.import_module("rodero_05.main")
+    finally:
+        sys.path.remove(str(EXAMPLES))
+
+
+@pytest.mark.skipif(
+    not PHYSCARDEMS_CASE.exists(),
+    reason="needs physcardems' rodero_05 case in third-party/physcardems",
+)
+def test_durrer_activation_spans_the_case_lat(case_module):
+    """``CV_F`` is tuned (``tune_cv.py``; see its comment in ``main.py``) so that the
+    Durrer activation times span the case's LAT map over the myocardium's vertices, and
+    they start at its earliest time. The vertices only valve plugs share are left out."""
+    main = _main()
+    case = case_module.load_case(PHYSCARDEMS_CASE)
+    lat_min, lat_max = main.myocardium_range(case, case.lat_ms)
+    t_min, t_max = main.myocardium_range(case, main.durrer_activation_times(case).x.array)
+    assert lat_min == pytest.approx(130.0)
+    assert t_min == pytest.approx(lat_min, abs=1e-6)
+    assert t_max - t_min == pytest.approx(lat_max - lat_min, rel=0.01)
+
+
+@pytest.mark.skipif(
+    not PHYSCARDEMS_CASE.exists(),
+    reason="needs physcardems' rodero_05 case in third-party/physcardems",
+)
+def test_durrer_frame_is_oriented_as_the_anatomy(case_module):
+    """beat's heart frame on the case is oriented as the anatomy says.
+
+    Its anterior direction points towards the pulmonary-valve plug (tag 10) by
+    construction, so the first assertion is only that the plug lies well inside the
+    anterior half-plane, 30 to 150 degrees from the septum, where the sign test is well
+    conditioned (electrode V3, 5 degrees off the septal direction, was not). The
+    anatomical check is the second: the LV anterior paraseptal root site lies superior of
+    the posterior paraseptal one along the case's +z, which the limb electrodes give as the
+    body's superior direction to within 9 degrees. It is 45 mm higher; with the anterior
+    direction reversed, as V3 set it, it was 25 mm lower."""
+    main = _main()
+    case = case_module.load_case(PHYSCARDEMS_CASE)
+    activation = main.durrer_activation(case)
+    _, angle, _ = activation.frame.coordinates(main.pulmonary_valve_centroid(case)[None])
+    assert 30.0 < angle[0] < 150.0
+    roots = activation.roots
+    rise = roots["LV anterior paraseptal"]["x"][2] - roots["LV posterior paraseptal"]["x"][2]
+    assert rise > 0.01  # metres

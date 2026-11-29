@@ -15,11 +15,21 @@ physcardems' own case directory (``--case-dir``).
 The set-up, following the run script:
 
 - **EP** on P1 over the whole mesh: the zeta split's EP half, each node starting from
-  the single-cell steady state of its ToR-ORd cell type, with its cell type and its
-  ``i_Stim_Start`` set to the case's activation time, so ToR-ORd's own stimulus
-  activates the tissue (no PDE stimulus); Niederer's conductivities and chi, C_m = 1
-  uF/cm^2; 0.05 ms steps, under Strang splitting with the cells stepped by gotranx's
-  second-order ``rush_larsen_2`` (beat 0.14's defaults; not the run script's, below).
+  the single-cell steady state of its ToR-ORd cell type. ``--ep re+`` (the default) and
+  ``re-`` are reaction-eikonal: Durrer activation times are solved on the mechanics mesh
+  (:func:`durrer_activation_times`: beat's ``EndocardialActivation`` places Durrer's
+  root sites on the myocardium's LV and RV endocardium, its anterior direction towards
+  the pulmonary-valve plug, and a volume eikonal seeded with those times takes the wave
+  through the wall at ``CV_F`` along the fibres, 2/3 of it along the sheet and 1/3 along
+  the normal), starting at ``ACTIVATION_START_MS`` = 130 ms, the earliest LAT of the
+  case, and drive
+  ``beat.reaction_eikonal.FootCurrentODESolver``, which fires every 800 ms (``re+`` keeps
+  the monodomain PDE, ``re-`` has none). ``--ep lat-stimulus`` is physcardems' em_tref7
+  set-up: each node's cell type and ``i_Stim_Start`` set to the case's LAT, so
+  ToR-ORd's own stimulus activates the tissue (no PDE stimulus). Niederer's
+  conductivities and chi, C_m = 1 uF/cm^2; 0.05 ms steps, under Strang splitting with the
+  cells stepped by gotranx's second-order ``rush_larsen_2`` (beat 0.14's defaults; not the
+  run script's, below).
 - **Parameters**: every Land parameter goes to each half of the split that declares
   it, and ``PCa_b`` x 2 to the EP half (:func:`odefiles.composed.place`).
 - **Activation**: ``GeneratedActivation``, monolithic, its states on quadrature of
@@ -31,12 +41,15 @@ The set-up, following the run script:
   (1e8 Pa/m) and damper (5e3 Pa s/m), and nothing on the base; physcardems' solver
   options: GMRES preconditioned by a lagged LU (lag 20, persistent), and a fresh one
   after each phase switch.
-- **Start**: one solve at zero cavity pressure (the unloaded solve; like the run
-  script's, a ``DynamicProblem`` step from rest), then the cycle starts every cavity in
-  PRELOAD at t = 0.
+- **Start**: the heart settled at zero cavity pressure under its resting tension
+  (:func:`settle_at_rest`: the run script's solve at rest, a ``DynamicProblem`` step
+  from rest, repeated with EP and the contraction states frozen until ``u`` stops
+  moving), then the cycle starts every cavity in PRELOAD at t = 0.
 
 Known differences from physcardems, kept rather than removed:
 
+- Activation is Durrer's reaction-eikonal (``--ep re+``, the default) on the mechanics
+  mesh, not the case's LAT map; ``--ep lat-stimulus`` reproduces the run script's.
 - EP's numerics are second order in time: Strang splitting, with the cells stepped by
   ``rush_larsen_2``. The run script generates generalized Rush-Larsen code and steps it
   with ``MonodomainSplittingSolver``, which is Godunov splitting (theta 1, beat's
@@ -53,15 +66,24 @@ Known differences from physcardems, kept rather than removed:
     so rapid shortening can make it negative: ``log.csv`` reports the minimum;
   - its ``Zetas`` and ``Zetaw`` are not clamped at -1, as ``ZetaSplitConstDt``'s are.
 
-- The unloaded solve is at rest and is accepted. Here the backend's step is the
-  identity until the first coupled step (its ``dt`` starts at 0), and the solve is
-  accepted like any other (``post_solve``, then lambda back to EP), so the first
-  coupled step's stretch rate is ``(lambda_1 - lambda_0) / dt``. physcardems'
-  ``ZetaSplitConstDt`` has a fixed 2 ms step, so its unloaded solve already sees a
-  stretch rate from lambda = 1, and the solve is not accepted by the active model:
-  pulse keeps its u, v and a, but ``zeta.post_solve`` and the transfer back to EP are
-  skipped, so its first coupled step again starts from lambda = 1, and EP's lambda
-  stays 1 through it.
+- The start is settled. With Tref x 7 the contraction model's tension at the
+  end-diastolic calcium (0.12 uM) is about 15 kPa in endocardial cells, 13 in
+  epicardial and 4 in mid-myocardial ones: Land's own balance at that calcium, not a
+  transient, and the same in em_tref7. The run script makes one solve at rest, in
+  which inertia and damping hold the unloaded heart back, so its first ~10 ms contract
+  the heart against that tension (the LV loses about 10 mL) before the preload refills
+  it, and the stretch rate of that contraction raises the tension where the tissue is
+  most stretched. Here the solve at rest is repeated, every solve accepted, until
+  ``SETTLE_WINDOW`` solves in a row have each moved no component of ``u`` by more than
+  ``SETTLE_RTOL`` of the largest. The backend's
+  step is the identity until the first coupled step (its ``dt`` starts at 0), so the
+  contraction states, and EP, stay frozen meanwhile; the settled stretch goes back to
+  EP, and the first coupled step's stretch rate is ``(lambda_1 - lambda_0) / dt`` from
+  the settled heart. physcardems' ``ZetaSplitConstDt`` has a fixed 2 ms step, so its
+  solve at rest already sees a stretch rate from lambda = 1, and the solve is not
+  accepted by the active model: pulse keeps its u, v and a, but ``zeta.post_solve``
+  and the transfer back to EP are skipped, so its first coupled step again starts from
+  lambda = 1, and EP's lambda stays 1 through it.
 - The mechanics' initial contraction states are the ``.ode``'s defaults. physcardems
   sets ``Zetas``/``Zetaw`` from the steady states; those are 0.0 for every cell type,
   as ``Cd`` is, the same as the defaults, and :func:`check_mechanics_initial_states`
@@ -78,12 +100,12 @@ Known differences from physcardems, kept rather than removed:
   not during the run.
 - physcardems' pulse raised on a solve that did not converge
   (``snes_error_if_not_converged``), and its cycle controller caught that and
-  retried. pulse 0.10's ``solve`` returns ``False`` instead, when the SNES converged reason is
-  not positive, and ``pulse.cycle`` retries on that. The behaviour is the same: one
+  retried. pulse 0.11.1's ``solve`` returns ``False`` instead, when the SNES converged reason
+  is not positive, and ``pulse.cycle`` retries on that. The behaviour is the same: one
   retry from the rolled-back state, with a fresh factorization.
-- pulse is 0.10 (active stress at the end of the step, controlled cavities,
-  ``pulse.cycle``), not physcardems' 0.7+26. ``pulse.cycle`` ports the part
-  of physcardems' cycle controller this run uses: not the ``ejection_pressure``
+- pulse is 0.11.1 (active stress at the end of the step, controlled cavities,
+  ``pulse.cycle``, the restart API), not physcardems' 0.7+26. ``pulse.cycle`` ports the
+  part of physcardems' cycle controller this run uses: not the ``ejection_pressure``
   valve override, the legacy filling laws or the FILLING stall counter, none of which
   em_tref7 sets or, with a prescribed inflow, reaches.
 - A restart continues ``log.csv`` and ``results.h5`` from the checkpoint; physcardems'
@@ -98,7 +120,8 @@ Output, in ``--output-dir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
 - ``results.h5``: EP's ``v`` and ``cai`` (P1) every ``--save-every-ep`` ms, and ``u``,
   ``lmbda``, ``tension_kPa`` and ``stiffness_kPa`` (the last three on the backend's
   quadrature points; the tension masked) every ``--save-every`` ms, all from t = 0.
-- ``log.csv`` (:data:`LOG_FIELDS`): one row after the unloaded solve (``t_ms`` 0) and
+- ``log.csv`` (:data:`LOG_FIELDS`): one row for the settled start (``t_ms`` 0; its
+  solver columns are the last settling solve's) and
   one per mechanics step, appended as the run goes: the maximum and minimum ``Ta`` and
   the range of lambda over the myocardium's quadrature points; per cavity the phase the
   step was solved under and the phase after it (``phase_*``, ``next_phase_*``: 0
@@ -125,7 +148,7 @@ Output, in ``--output-dir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
   covers the whole run, from ``log.csv``.
 - ``timings.json``: this process's wall time in the EP ODE and PDE steps and the
   mechanics solves, the set-up (code generation, loading, form compilation, the
-  unloaded solve), the loop, and the whole run (after a restart, only the part it ran).
+  settling), the loop, and the whole run (after a restart, only the part it ran).
 - ``run.json``: the provenance of this process (git commit, versions, ranks, time),
   ``history`` (that of every process that wrote the run), ``restart``, ``status``
   (``running`` from the start of the loop, then ``finished`` or ``failed``),
@@ -142,12 +165,13 @@ folder may hold the results of a run from before these rules, so a plain re-run 
 is refused too. ``--restart`` continues from the checkpoint, and refuses one written
 with other physics (:func:`physics`): it may change ``--t-end``, the output options and
 the solver options, nothing else. If the checkpoint is at or past ``--t-end`` it takes
-no step. A restart skips the unloaded solve and the start of the cycle, which the
+no step. A restart skips the settling and the start of the cycle, which the
 checkpoint replaces. The lagged LU is not part of a checkpoint: a restarted run
 factorizes afresh at its first solve, so it differs from the uninterrupted run within
 the solver tolerances, not bit for bit.
 
-Serial only. The 800 ms run takes hours; ``--t-end 20`` is the smoke test (physcardems'
+Serial only. The 800 ms run takes 1.5 to 2 h on one core (the showcase run 4949 s: the
+settling 674 s, mechanics 4400 s); ``--t-end 20`` is the smoke test (physcardems'
 ``em_tref7_short.toml``).
 """
 
@@ -169,6 +193,7 @@ import dolfinx
 import numpy as np
 import pulse
 import ufl
+from beat.activation_sequence import DURRER_ROOT_SITES, EndocardialActivation
 from beat.reaction_eikonal import ExponentialFoot, FootCurrentODESolver
 from pulse.cycle import CycleController, Phase
 
@@ -222,6 +247,26 @@ EP_ODE_PARAMETERS = {"i_Stim_Period": PCL_MS, "lmbda": 1.0, "dLambda": 0.0}
 #: The foot current of --ep re+/re-, for the hash and the run alike.
 FOOT = ExponentialFoot()
 
+#: --ep re+/re-: the Durrer activation times start here, in ms: the earliest local
+#: activation time of the case's LAT map (asserted in ``test_rodero_case.py``).
+ACTIVATION_START_MS = 130.0
+#: Conduction velocity along the fibres, in mm/ms; along the sheet 2/3 of it and along the
+#: sheet normal 1/3. Tuned on the case (2026-11-28) with ``tune_cv.py``, by bisection on
+#: [0.3, 1.5] (the span falls with it) until the span of :func:`durrer_activation_times`
+#: over the myocardium's vertices (:func:`myocardium_range`) was within 0.1 % of the span
+#: of the case's LAT map over the same vertices, 51.657 ms. It stopped at 1.10625; the
+#: rounded 1.106 gives 51.623 ms (0.07 % short).
+#: This is above the 0.6-0.7 mm/ms usually quoted for myocardium along the fibres, because it
+#: absorbs the case's fast LAT map and the simplified endocardial seeding; read it as a fitted
+#: effective speed, not a tissue property.
+CV_F = 1.106
+CV_SHEET_FRACTION = 2 / 3
+CV_NORMAL_FRACTION = 1 / 3
+#: Durrer's endocardial wave: its speed (mm/ms) and the height above the apex, as a
+#: fraction of the apex-base distance, below which the endocardium is seeded.
+ENDOCARDIAL_VELOCITY = 2.0
+ENDOCARDIAL_MAX_HEIGHT = 0.85
+
 #: Holzapfel-Ogden, moduli in kPa and exponents dimensionless (run script, line 68).
 MATERIAL_PARAMS = {
     "a": 0.61,
@@ -244,6 +289,18 @@ KAPPA_PA = 1e6
 #: The epicardial spring, in Pa/m, and damper, in Pa s/m (lines 277-282).
 EPI_SPRING = 1e8
 EPI_DAMPING = 5e3
+
+#: The start (:func:`settle_at_rest`): the solve at rest is repeated, EP and the
+#: contraction states frozen, until ``SETTLE_WINDOW`` solves in a row have each moved no
+#: component of ``u`` by more than ``SETTLE_RTOL`` times the largest, in at most
+#: ``SETTLE_MAX_SOLVES``. The window is about one period of the slowest mode seen on the
+#: case (16 to 20 ms), so that the turning point of an oscillation, where one solve barely
+#: moves ``u``, is not taken for rest. 1e-5 of the largest displacement in a 2 ms step is
+#: tens of um/s; the case gets there in 110 solves (11 min in the showcase run), and keeps
+#: settling below 1e-6.
+SETTLE_RTOL = 1e-5
+SETTLE_WINDOW = 10
+SETTLE_MAX_SOLVES = 500
 
 #: The steady-state lag of the lagged LU (line 56); the cycle controller refreshes it
 #: after each phase switch.
@@ -318,10 +375,11 @@ NOT_PHYSICS = (
 )
 
 
-#: EP: ``lat-stimulus``, ToR-ORd's own stimulus at each node's local activation time
-#: (physcardems); ``re+`` and ``re-``, reaction-eikonal EP with the case's LAT as the
-#: activation time, with (``re+``) or without (``re-``) the monodomain PDE.
-EP_MODES = ("lat-stimulus", "re+", "re-")
+#: EP: ``re+`` and ``re-``, reaction-eikonal EP with Durrer activation times solved on the
+#: mechanics mesh, with (``re+``) or without (``re-``) the monodomain PDE;
+#: ``lat-stimulus``, ToR-ORd's own stimulus at each node's local activation time of the case
+#: (physcardems' em_tref7).
+EP_MODES = ("re+", "re-", "lat-stimulus")
 # beat's operator splitting between the PDE and the cells, read by make_ep_solver and recorded
 # in the physics.
 EP_SPLITTING: Literal["godunov", "strang"] = "strang"
@@ -350,11 +408,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--ep",
         dest="ep_mode",
         choices=EP_MODES,
-        default="lat-stimulus",
-        help="EP model (default: %(default)s: ToR-ORd's stimulus fires at each node's LAT). "
-        "re+ and re-: reaction-eikonal, the case's LAT map as the activation time (no "
-        "eikonal solve), re-firing every pacing period, with (re+) or without (re-) the "
-        "monodomain PDE. The choice is physics.",
+        default="re+",
+        help="EP model (default: %(default)s). re+ and re-: reaction-eikonal, with Durrer "
+        "activation times from beat's EndocardialActivation, solved on the mechanics mesh, "
+        "re-firing every pacing period, with (re+) or without (re-) the monodomain PDE. "
+        "lat-stimulus: physcardems' em_tref7, ToR-ORd's stimulus at each node's LAT of the "
+        "case. The choice is physics.",
     )
     parser.add_argument(
         "--t-end",
@@ -436,7 +495,7 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def model_settings(tref: float, ep_mode: str = "lat-stimulus") -> dict[str, Any]:
+def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
     """The model as the run reads it, as plain values: the time steps; what ``case.py``
     copies from physcardems (where the files are, the cell types, tags, valve-plug
     stiffness, reference scaling, pacing period, Land parameters and their calibration,
@@ -477,15 +536,9 @@ def model_settings(tref: float, ep_mode: str = "lat-stimulus") -> dict[str, Any]
         "ep": {
             "ode_element": list(EP_ODE_ELEMENT),
             "ode_parameters": dict(EP_ODE_PARAMETERS),
-            "per_node": "steady state, celltype and i_Stim_Start (the LAT) of the case",
+            "per_node": per_node_description(ep_mode),
             "pde_stimulus": "none",
-            # --ep re+, re-: the case's LAT map is the activation time t_a, every period.
-            "activation": {
-                "mode": ep_mode,
-                "t_a": "case LAT",
-                "foot": dataclasses.asdict(FOOT),
-                "period_ms": PCL_MS,
-            },
+            "activation": activation_settings(ep_mode),
             "cell_scheme": EP_SCHEME,
             "splitting": EP_SPLITTING,
             "conductivities": {
@@ -525,11 +578,57 @@ def model_settings(tref: float, ep_mode: str = "lat-stimulus") -> dict[str, Any]
             "tension_scale": "the myocardium mask (DG0): 0 in the valve plugs",
             "initial_states": "the .ode's defaults",
         },
+        "start": {
+            "settle_rtol": SETTLE_RTOL,
+            "settle_window": SETTLE_WINDOW,
+            "settle_max_solves": SETTLE_MAX_SOLVES,
+        },
         "cycle": {
             name: dataclasses.asdict(params)
             for name, params in case_data.cycle_parameters().items()
         },
     }
+
+
+def per_node_description(ep_mode: str) -> str:
+    """What each EP node gets from the case, for :func:`model_settings`."""
+    if ep_mode == "lat-stimulus":
+        return "steady state, celltype and i_Stim_Start (the LAT) of the case"
+    return (
+        "steady state and celltype of the case; the activation time t_a is Durrer's, not "
+        "the LAT (i_Stim_Start holds the LAT but is inert)"
+    )
+
+
+def activation_settings(ep_mode: str) -> dict[str, Any]:
+    """``ep.activation`` of :func:`model_settings`: where the activation time comes from,
+    and for Durrer (``re+``, ``re-``) every setting that goes into it. No value is
+    ``None`` (the hash would not move with it)."""
+    activation: dict[str, Any] = {
+        "mode": ep_mode,
+        "source": "case LAT" if ep_mode == "lat-stimulus" else "durrer",
+        "foot": dataclasses.asdict(FOOT),
+        "period_ms": PCL_MS,
+    }
+    if ep_mode != "lat-stimulus":
+        activation |= {
+            "root_sites": {
+                name: dataclasses.asdict(site) for name, site in DURRER_ROOT_SITES.items()
+            },
+            "endocardial_velocity_mm_per_ms": ENDOCARDIAL_VELOCITY,
+            "max_height": ENDOCARDIAL_MAX_HEIGHT,
+            "velocities_mm_per_ms": list(conduction_velocities()),
+            "anterior_point": (
+                f"pulmonary-valve plug centroid (cell tag {case_data.PULMONARY_VALVE_TAG})"
+            ),
+            "offset_ms": ACTIVATION_START_MS,
+        }
+    return activation
+
+
+def conduction_velocities() -> tuple[float, float, float]:
+    """The myocardial velocities along the fibre, sheet and sheet normal, in mm/ms."""
+    return (CV_F, CV_F * CV_SHEET_FRACTION, CV_F * CV_NORMAL_FRACTION)
 
 
 def solver_settings() -> dict[str, Any]:
@@ -626,26 +725,180 @@ def check_mechanics_initial_states(
     return defaults
 
 
+def myocardial_facet_tags(case: Case) -> dolfinx.mesh.MeshTags:
+    """The case's facet tags without the LV and RV facets of the valve plugs.
+
+    The cavities are closed by plugs (cell tags other than ``MYOCARDIUM_TAGS``), so the
+    endocardial wave must start on the myocardium's endocardium only. Every other facet
+    (EPI, BASE, ...) is kept.
+    """
+    mesh = case.geometry.mesh
+    tdim = mesh.topology.dim
+    markers = case.geometry.markers
+    endocardium = [markers[name][0] for name in ("LV", "RV")]
+    tags = case.geometry.facet_tags
+    assert tags is not None
+    mesh.topology.create_connectivity(tdim - 1, tdim)
+    f_to_c = mesh.topology.connectivity(tdim - 1, tdim)
+    # cells without a tag count as plugs: no endocardial wave starts in an untagged cell
+    cell_values = np.zeros(
+        mesh.topology.index_map(tdim).size_local + mesh.topology.index_map(tdim).num_ghosts,
+        dtype=np.int32,
+    )
+    cell_values[case.cell_tags.indices] = case.cell_tags.values
+    keep = np.ones(len(tags.indices), dtype=np.bool_)
+    for i, (facet, value) in enumerate(zip(tags.indices, tags.values)):
+        if value in endocardium:
+            cells = f_to_c.links(facet)
+            keep[i] = bool(np.all(np.isin(cell_values[cells], case_data.MYOCARDIUM_TAGS)))
+    return dolfinx.mesh.meshtags(mesh, tdim - 1, tags.indices[keep], tags.values[keep])
+
+
+def normal_fibres(case: Case) -> dolfinx.fem.Function:
+    """The sheet normal: the case's ``n0``, or ``f0 x s0``, normalised, on the DG0 space of
+    ``f0``."""
+    if case.n0 is not None:
+        return case.n0
+    n = dolfinx.fem.Function(case.f0.function_space, name="n0")
+    f0 = case.f0.x.array.reshape(-1, 3)
+    s0 = case.s0.x.array.reshape(-1, 3)
+    cross = np.cross(f0, s0)
+    n.x.array[:] = (cross / np.linalg.norm(cross, axis=1, keepdims=True)).reshape(-1)
+    return n
+
+
+def pulmonary_valve_centroid(case: Case) -> np.ndarray:
+    """The centroid of the pulmonary-valve plug, the cells tagged
+    :data:`~rodero_05.case.PULMONARY_VALVE_TAG`, in the mesh's coordinates (metres): the
+    integral of x over those cells divided by their volume, both summed over every process.
+
+    Raises
+    ------
+    ValueError
+        If no cell has that tag.
+    """
+    mesh = case.geometry.mesh
+    tag = case_data.PULMONARY_VALVE_TAG
+    dx = ufl.Measure("dx", domain=mesh, subdomain_data=case.cell_tags)(tag)
+    x = ufl.SpatialCoordinate(mesh)
+
+    def integral(integrand: ufl.core.expr.Expr) -> float:
+        local = dolfinx.fem.assemble_scalar(dolfinx.fem.form(integrand * dx))
+        return float(mesh.comm.allreduce(local, op=MPI.SUM))
+
+    volume = integral(dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(1.0)))
+    if volume <= 0.0:
+        raise ValueError(f"No cell has the pulmonary-valve plug's tag {tag}")
+    return np.array([integral(x[i]) for i in range(mesh.geometry.dim)]) / volume
+
+
+def durrer_activation(
+    case: Case,
+    anterior_point: np.ndarray | None = None,
+) -> EndocardialActivation:
+    """beat's :class:`~beat.activation_sequence.EndocardialActivation` on the case:
+    Durrer's root sites on the LV and RV endocardium of the myocardium
+    (:func:`myocardial_facet_tags`), and the wave spreading over it at
+    :data:`ENDOCARDIAL_VELOCITY`.
+
+    The root sites are placed in beat's heart frame, whose anterior direction, at right
+    angles to the LV axis and the septal direction, points towards ``anterior_point``: by
+    default the centroid of the pulmonary-valve plug (:func:`pulmonary_valve_centroid`), as
+    beat's ``from_geometry`` takes the pulmonary valve for the anterior surface. On this
+    mesh the septal direction (LV to RV) points mostly forwards in the body, since the RV
+    lies in front of the LV, so a precordial electrode cannot tell the anterior wall from
+    the posterior one: electrode V3, the first choice, lies 5 degrees from the septal
+    direction, and set the anterior direction reversed, swapping the LV's anterior and
+    posterior paraseptal sites.
+    """
+    if anterior_point is None:
+        anterior_point = pulmonary_valve_centroid(case)
+    markers = case.geometry.markers
+    return EndocardialActivation(
+        case.geometry.mesh,
+        myocardial_facet_tags(case),
+        lv=markers["LV"][0],
+        rv=markers["RV"][0],
+        epi=markers["EPI"][0],
+        base=markers["BASE"][0],
+        anterior_point=anterior_point,
+        conduction_velocity=beat.units.ureg.Quantity(ENDOCARDIAL_VELOCITY, "mm/ms"),
+        max_height=ENDOCARDIAL_MAX_HEIGHT,
+        mesh_unit="m",
+    )
+
+
+def durrer_activation_times(
+    case: Case,
+    anterior_point: np.ndarray | None = None,
+) -> dolfinx.fem.Function:
+    """Durrer activation times on the mechanics mesh: a P1 Function in ms, from
+    :data:`ACTIVATION_START_MS`.
+
+    :func:`durrer_activation` (``anterior_point`` goes to it) gives the times on the
+    endocardium, and a volume eikonal seeded with them (velocity :data:`CV_F` along the
+    fibres, 2/3 of it along the sheet and 1/3 along the normal) takes the wave through the
+    wall.
+    """
+    velocities = tuple(beat.units.ureg.Quantity(v, "mm/ms") for v in conduction_velocities())
+    t_a = durrer_activation(case, anterior_point).volume_activation_times(
+        velocities,
+        (case.f0, case.s0, normal_fibres(case)),
+    )
+    t_a.x.array[:] += ACTIVATION_START_MS
+    return t_a
+
+
+def myocardium_range(case: Case, values: np.ndarray) -> tuple[float, float]:
+    """The minimum and maximum of a P1 field over the myocardium's vertices (those of the
+    cells tagged :data:`~rodero_05.case.MYOCARDIUM_TAGS`), over every process.
+
+    ``values`` has one value per P1 dof of the case's mesh, ghosts included, as
+    ``case.lat_ms`` and a P1 Function's ``x.array`` do. The vertices that only valve
+    plugs share are left out: the plugs are not tissue, and the case's LAT has both its
+    extremes in the myocardium, while the eikonal's latest time can fall in a plug.
+    """
+    mesh = case.geometry.mesh
+    V = dolfinx.fem.functionspace(mesh, EP_ODE_ELEMENT)
+    tags = case.cell_tags
+    cells = tags.indices[np.isin(tags.values, case_data.MYOCARDIUM_TAGS)]
+    dofs = np.unique(V.dofmap.list[cells].ravel())
+    local = np.asarray(values)[dofs[dofs < V.dofmap.index_map.size_local]]
+    low = float(local.min()) if local.size else np.inf
+    high = float(local.max()) if local.size else -np.inf
+    return mesh.comm.allreduce(low, op=MPI.MIN), mesh.comm.allreduce(high, op=MPI.MAX)
+
+
 def make_ep_solver(
     case: Case,
     ep_module,
     ep_land: dict[str, float],
-    ep: str = "lat-stimulus",
+    ep: str = "re+",
+    t_a: dolfinx.fem.Function | None = None,
 ) -> beat.SplittingSolver:
     """beat's monodomain on the case's mesh, P1, no PDE stimulus (run script, lines 201-258).
 
     States, missing variables (the contraction states EP reads) and parameters have one
     column per P1 dof: each dof starts from its cell type's steady state, and has its
-    own cell type and ``i_Stim_Start`` (its activation time). The transfer plan writes
+    own cell type and ``i_Stim_Start`` (the LAT; under ``re+``/``re-`` it is inert, since the
+    amplitude is 0, and the activation time is ``t_a``). The transfer plan writes
     lambda and the backend's outputs back into these arrays in place.
 
     ``ep`` ``re+`` and ``re-`` keep that set-up but set ``i_Stim_Amplitude`` to 0 and wrap
     the ODE solver in :class:`beat.reaction_eikonal.FootCurrentODESolver`, whose
-    activation time ``t_a`` is the case's LAT (a P1 Function on the EP ODE space), firing
-    again every ``PCL_MS``. ``re-`` has no PDE.
+    activation time is the given ``t_a`` (a P1 Function on the EP ODE space, in ms; see
+    :func:`durrer_activation_times`), firing again every ``PCL_MS``. ``re-`` has no PDE.
+    ``lat-stimulus`` does not use ``t_a``.
+
+    Raises
+    ------
+    ValueError
+        For an unknown ``ep``, or ``re+``/``re-`` without ``t_a``.
     """
     if ep not in EP_MODES:
         raise ValueError(f"ep must be one of {EP_MODES}, not {ep!r}")
+    if ep != "lat-stimulus" and t_a is None:
+        raise ValueError(f"--ep {ep} needs the activation times t_a, and none was given")
     mesh = case.geometry.mesh
     W = dolfinx.fem.functionspace(mesh, EP_ODE_ELEMENT)
     num_points = W.dofmap.index_map.size_local + W.dofmap.index_map.num_ghosts
@@ -699,9 +952,7 @@ def make_ep_solver(
     )
     if ep == "lat-stimulus":
         return beat.SplittingSolver(pde=pde, ode=ode, splitting=EP_SPLITTING)
-    # The ODE space's dofs are the case's per-node order, as for i_Stim_Start above.
-    t_a = dolfinx.fem.Function(W, name="t_a")
-    t_a.x.array[:] = case.lat_ms
+    assert t_a is not None
     foot_ode = FootCurrentODESolver(ode, t_a, foot=FOOT, period=PCL_MS)
     return beat.SplittingSolver(
         pde=pde if ep == "re+" else None,
@@ -781,6 +1032,64 @@ def make_problem(case: Case, backend: GeneratedActivation) -> pulse.DynamicProbl
             "u_space": U_SPACE,
             "petsc_options": petsc_options,
         },
+    )
+
+
+def settle_at_rest(
+    problem: pulse.DynamicProblem,
+    backend: GeneratedActivation,
+    *,
+    rtol: float,
+    window: int,
+    max_solves: int,
+) -> list[float]:
+    """Solve at rest until the mechanics stop moving, accepting every solve.
+
+    The backend's step is the identity while its ``dt`` is 0, so the contraction states
+    (and EP, which is not stepped) stay frozen, and so does the resting tension at a
+    given stretch; the cavities keep their controls (at the start, zero pressure). Each
+    solve is a step of the dynamic problem, inertia and damping included, so the
+    mechanics relax towards their equilibrium with the resting tension, one step at a
+    time. The loop stops once ``window`` solves in a row have each moved no component of
+    ``u`` by more than ``rtol`` times the largest: a slow oscillation passes a turning
+    point, where a single solve barely moves ``u``, at each half period, so one quiet solve
+    is not rest. Each solve is accepted (``backend.post_solve()``),
+    so the backend's stretch is the settled one, and the next step with ``dt > 0`` sees
+    no stretch rate from the settling.
+
+    Returns each solve's relative change ``max|u_k - u_(k-1)| / max|u_k|`` (0 when ``u``
+    stayed 0, infinite when it returned to 0).
+
+    Raises
+    ------
+    ValueError
+        If the backend's ``dt`` is not 0, or ``window`` is not positive.
+    RuntimeError
+        If a solve does not converge, or the mechanics have not settled after
+        ``max_solves`` solves.
+    """
+    if float(backend.dt.value) != 0.0:
+        raise ValueError(
+            f"Settling needs the backend's step frozen (dt 0), not dt {backend.dt.value}",
+        )
+    if window < 1:
+        raise ValueError(f"Settling needs a window of at least one solve, not {window}")
+    changes: list[float] = []
+    for solve in range(1, max_solves + 1):
+        before = problem.u.x.array.copy()
+        if not problem.solve():
+            raise RuntimeError(f"Settling: solve {solve} at rest did not converge")
+        backend.post_solve()
+        u = problem.u.x.array
+        moved, largest = float(np.abs(u - before).max()), float(np.abs(u).max())
+        changes.append(moved / largest if largest > 0.0 else (0.0 if moved == 0.0 else np.inf))
+        logger.info(f"Settling: solve {solve}, max|du| / max|u| = {changes[-1]:.3e}")
+        if len(changes) >= window and max(changes[-window:]) <= rtol:
+            return changes
+    raise RuntimeError(
+        f"Settling: u still moved by up to {max(changes[-window:]):.3e} of its largest "
+        f"component in the last {min(window, max_solves)} of {max_solves} solves "
+        f"(rtol {rtol})",
     )
 
 
@@ -911,7 +1220,21 @@ def main(argv: list[str] | None = None) -> None:
         {"LV": case.lv, "RV": case.rv},
         preconditioner_lag=PRECONDITIONER_LAG,
     )
-    ep_solver = make_ep_solver(case, modules.ep, placed["ep"], args.ep_mode)
+    t_a = None
+    total_activation_ms: float | None = None
+    if args.ep_mode != "lat-stimulus":
+        anterior_point = pulmonary_valve_centroid(case)
+        logger.info(
+            f"Durrer's anterior point, the pulmonary-valve plug's centroid: {anterior_point}",
+        )
+        t_a = durrer_activation_times(case, anterior_point)
+        t_a_min, t_a_max = myocardium_range(case, t_a.x.array)
+        total_activation_ms = t_a_max - t_a_min
+        logger.info(
+            f"Durrer activation over the myocardium: t_a {t_a_min:.1f} to {t_a_max:.1f} ms, "
+            f"total {total_activation_ms:.1f} ms",
+        )
+    ep_solver = make_ep_solver(case, modules.ep, placed["ep"], args.ep_mode, t_a)
     # Cycle(cycle) itself, not wrapped: the controller then checkpoints the cycle too.
     controller = SimulationController(Cycle(cycle), ep_solver, backend, modules, DT_MECH, DT_EP)
 
@@ -1000,19 +1323,25 @@ def main(argv: list[str] | None = None) -> None:
         results.write(t, ep_fields)
 
     # ---------------------------------------------------------
-    # 4. The unloaded solve, or the checkpoint
+    # 4. The settled start, or the checkpoint
     # ---------------------------------------------------------
     # EP's resting cross-bridge states into the backend, which is then solved with
     # every cavity at zero pressure (a new CavityControl is in pressure mode at 0) and
-    # its own step the identity (dt = 0), and accepted: the tissue starts at rest at
-    # this stretch, which also goes to EP. A restart takes all of it, and the cycle's
-    # state, from the checkpoint instead.
+    # its own step the identity (dt = 0), again and again until the mechanics are at
+    # rest under the resting tension, each solve accepted: the tissue starts at rest at
+    # the settled stretch, which also goes to EP. A restart takes all of it, and the
+    # cycle's state, from the checkpoint instead.
     start = time.perf_counter()
+    settling: list[float] = []
     if not args.restart:
         controller.plan.forward(0.0)
-        if not problem.solve():
-            raise RuntimeError("The unloaded solve did not converge")
-        backend.post_solve()
+        settling = settle_at_rest(
+            problem,
+            backend,
+            rtol=SETTLE_RTOL,
+            window=SETTLE_WINDOW,
+            max_solves=SETTLE_MAX_SOLVES,
+        )
         controller.plan.backward()
         cycle.initialize(0.0)
     unloaded = {c: cycle.cycles[c].phase for c in CHAMBERS}
@@ -1020,7 +1349,10 @@ def main(argv: list[str] | None = None) -> None:
     def write_initial() -> None:
         save_ep(controller.t)
         results.write(controller.t, mechanics_fields)
-        record(controller.t, unloaded, 0, time.perf_counter() - start)
+        if t_a is not None:
+            results.write(controller.t, {"activation_time": t_a})
+        # The t = 0 row reports the last of the settling solves.
+        record(controller.t, unloaded, len(solves.attempts) - 1, time.perf_counter() - start)
 
     # A refused or failed restore leaves the folder as it was, apart from
     # config.resolved.toml: nothing below it, neither the end checkpoint nor run.json,
@@ -1031,14 +1363,20 @@ def main(argv: list[str] | None = None) -> None:
             log,
             results,
             restart=args.restart,
-            result_names=[*EP_RESULTS, *MECHANICS_RESULTS],
+            result_names=[
+                *EP_RESULTS,
+                *MECHANICS_RESULTS,
+                *([] if t_a is None else ["activation_time"]),
+            ],
             write_initial=write_initial,
         ),
     )
     timings["setup_s"] = time.perf_counter() - start_total
     if not args.restart:
         logger.info(
-            f"Unloaded solve: {rows[0]['newton_iterations']} iterations; LV "
+            f"Settled at rest in {len(settling)} solves (the last moved u by "
+            f"{settling[-1]:.1e} of its largest component, in "
+            f"{rows[0]['newton_iterations']} iterations); LV "
             f"{rows[0]['V_LV_mL']:.1f} mL, RV {rows[0]['V_RV_mL']:.1f} mL; resting Ta "
             f"{rows[0]['Ta_min_kPa']:.2f} to {rows[0]['Ta_max_kPa']:.2f} kPa; lambda "
             f"{rows[0]['lmbda_min']:.3f} to {rows[0]['lmbda_max']:.3f}; set-up "
@@ -1053,7 +1391,14 @@ def main(argv: list[str] | None = None) -> None:
 
     def write_summary(final: bool = False) -> None:
         columns = {key: np.array([float(row[key]) for row in rows]) for key in LOG_FIELDS}
-        summary = summarise(columns, failure, land_placement, t_end_ms)
+        summary = summarise(
+            columns,
+            failure,
+            land_placement,
+            t_end_ms,
+            ep=args.ep_mode,
+            total_activation_ms=total_activation_ms,
+        )
         if comm.rank == 0:
             (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
             plot(columns, summary, outdir / "pv_loops.png")
@@ -1075,6 +1420,11 @@ def main(argv: list[str] | None = None) -> None:
                 "restart": extra["restart"],
                 "status": status,
                 "ep": args.ep_mode,
+                **(
+                    {}
+                    if total_activation_ms is None
+                    else {"total_activation_ms": total_activation_ms}
+                ),
                 "failure": failure,
                 "t_fail_ms": t_fail,
                 "reached_t_end": reached,

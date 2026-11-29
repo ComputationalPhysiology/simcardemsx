@@ -11,7 +11,9 @@ and not imported from it, with the file and lines it comes from:
 - ``configs/elife/em_tref7.toml``: the ``[circulation.lv]`` and ``[circulation.rv]``
   tables, converted to SI with the run script's constants;
 - ``cases/rodero_05/case.toml`` and ``src/physcardems/ecg.py``: the electrodes of the
-  pseudo-ECG, which only ``post.py`` reads (:func:`electrodes`).
+  pseudo-ECG, which only ``post.py`` reads (:func:`electrodes`);
+- ``cases/rodero_05/convert_rodero.py``: which valve plug is which
+  (:data:`PULMONARY_VALVE_TAG`).
 
 The geometry is shrunk by :data:`REFERENCE_SCALE` about its centroid before the
 ``pulse.HeartGeometry`` is built, physcardems' stand-in for unloading the imaged heart.
@@ -65,6 +67,15 @@ TAGS = {"LV": 30, "RV": 20, "EPI": 40, "BASE": 10}
 #: Cell tags of the LV and RV myocardium (line 55, ``MYOCARDIUM_TAGS``). The other tags,
 #: 7-10, are the valve plugs.
 MYOCARDIUM_TAGS = (1, 2)
+
+#: Cell tag of the pulmonary-valve plug. physcardems' ``cases/rodero_05/convert_rodero.py``
+#: (line 29, ``TISSUE_NAMES``) names tags 7 and 9 "LV valve" and 8 and 10 "RV valve". Of
+#: the two RV plugs, 10 is the one at the end of the outflow tract: the most superior of
+#: the four plugs, in front of and to the left of the LV's outflow plug, tag 9 (the aortic
+#: valve). Tag 8, the tricuspid valve, lies lower and furthest right. beat takes the
+#: pulmonary valve as the anterior surface of the heart
+#: (``EndocardialActivation.from_geometry``), and so does the example's Durrer activation.
+PULMONARY_VALVE_TAG = 10
 
 #: Passive stiffness of the valve plugs relative to the myocardium (line 54).
 VALVE_STIFFNESS_SCALE = 3.0
@@ -162,6 +173,13 @@ class Case:
         Factors on other cell-model parameters, by name (:data:`EP_SCALES`).
     lv, rv:
         Each ventricle's five-phase cycle, in SI.
+    cell_tags:
+        The cell tags of the geometry (myocardium :data:`MYOCARDIUM_TAGS`, valve plugs the
+        others).
+    electrodes:
+        The pseudo-ECG's electrodes by name, in metres, or ``None`` if the case has no
+        electrode file. It is not a required file: only the pseudo-ECG of ``post.py``
+        needs it.
     """
 
     geometry: pulse.HeartGeometry
@@ -177,6 +195,8 @@ class Case:
     ep_scales: dict[str, float]
     lv: CycleParams
     rv: CycleParams
+    cell_tags: dolfinx.mesh.MeshTags
+    electrodes: dict[str, np.ndarray] | None = None
 
 
 def land_parameters(tref_scale: float = TREF_SCALE) -> dict[str, float]:
@@ -252,11 +272,12 @@ def _steady_state_file(state_dir: Path, celltype: int) -> Path:
 
 
 def required_files(case_dir: Path) -> list[Path]:
-    """Every file :func:`load_case` reads from ``case_dir``.
+    """Every file :func:`load_case` requires in ``case_dir``.
 
     The geometry's ``geometry.bp``, ``ep_node_fields.bp`` and ``markers.json``, and the
     steady state of each cell type in the one ``steady_state_pcl800_*`` directory. With
-    no such directory, the steady states' paths hold the glob pattern.
+    no such directory, the steady states' paths hold the glob pattern. The electrode
+    file is not among them: only ``post.py``'s pseudo-ECG reads it.
 
     Raises
     ------
@@ -287,7 +308,7 @@ def check_required_files(case_dir: Path) -> None:
 
 
 def files_sha256(case_dir: Path) -> str:
-    """The sha256 of every file :func:`load_case` reads from ``case_dir``, by its path
+    """The sha256 of every file :func:`load_case` requires in ``case_dir``, by its path
     relative to ``case_dir`` and its contents. A ``.bp`` path is a directory: each file
     in it counts. The files are about 10 MB, so hashing their contents is cheap, and,
     unlike their sizes and modification times, does not change when the case is copied.
@@ -456,4 +477,6 @@ def load_case(
         ep_scales=ep_scales,
         lv=cycles["LV"],
         rv=cycles["RV"],
+        cell_tags=geo.cfun,
+        electrodes=electrodes(case_dir) if (case_dir / ELECTRODES).exists() else None,
     )

@@ -9,9 +9,11 @@ refusals are checked with the builders replaced by ones that fail if called.
 
 import dataclasses
 import importlib
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from mpi4py import MPI
 
@@ -46,6 +48,10 @@ def _fake_case(folder: Path) -> Path:
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("{}")
+    # the electrode file: not required (only post.py's pseudo-ECG reads it), but a case
+    # normally has it
+    rows = np.arange(30, dtype=float).reshape(len(case_module.ELECTRODE_ORDER), 3)
+    np.savetxt(folder / case_module.ELECTRODES, rows, delimiter=",")
     return folder
 
 
@@ -420,10 +426,188 @@ def test_a_point_between_endo_and_mid_is_never_epi():
 
 
 def test_ep_changes_the_hash(fake_case):
-    assert physics_hash(_physics(fake_case, "--ep", "re-")) != physics_hash(_physics(fake_case))
-    assert physics_hash(_physics(fake_case, "--ep", "re+")) != physics_hash(
-        _physics(fake_case, "--ep", "re-"),
+    hashes = {
+        mode: physics_hash(_physics(fake_case, "--ep", mode))
+        for mode in ("re+", "re-", "lat-stimulus")
+    }
+    assert len(set(hashes.values())) == 3
+    assert physics_hash(_physics(fake_case)) == hashes["re+"]
+
+
+def test_the_electrode_file_is_neither_required_nor_hashed(fake_case):
+    """Durrer's anterior direction is the pulmonary-valve plug's, from the geometry, so
+    the electrodes are not physics in any mode: only ``post.py``'s pseudo-ECG reads them."""
+    modes = ("re+", "re-", "lat-stimulus")
+    before = {mode: physics_hash(_physics(fake_case, "--ep", mode)) for mode in modes}
+    electrode_file = fake_case / case_module.ELECTRODES
+    np.savetxt(electrode_file, np.ones((10, 3)), delimiter=",")
+    assert {mode: physics_hash(_physics(fake_case, "--ep", mode)) for mode in modes} == before
+    electrode_file.unlink()
+    case_module.check_required_files(fake_case)
+    assert {mode: physics_hash(_physics(fake_case, "--ep", mode)) for mode in modes} == before
+
+
+def test_default_ep_is_durrer_reaction_eikonal(fake_case):
+    activation = _physics(fake_case)["ep"]["activation"]
+    assert activation["mode"] == "re+" and activation["source"] == "durrer"
+    assert activation["offset_ms"] == 130.0 and activation["period_ms"] == 800.0
+    assert activation["endocardial_velocity_mm_per_ms"] == 2.0
+    assert activation["max_height"] == 0.85
+    assert activation["anterior_point"] == "pulmonary-valve plug centroid (cell tag 10)"
+    cv = rodero.CV_F
+    assert activation["velocities_mm_per_ms"] == [cv, cv * 2 / 3, cv / 3]
+    assert {site["surface"] for site in activation["root_sites"].values()} == {"LV", "RV"}
+    lat = _physics(fake_case, "--ep", "lat-stimulus")["ep"]["activation"]
+    assert lat["source"] == "case LAT"
+
+
+def _two_tetrahedra_case(cell_values):
+    """Two tets sharing a face; one boundary facet of each tagged LV (30), another
+    boundary facet of the first tagged EPI (40)."""
+    import basix.ufl
+
+    x = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]], dtype=float)
+    element = basix.ufl.element("Lagrange", "tetrahedron", 1, shape=(3,))
+    import ufl
+
+    mesh = dolfinx.mesh.create_mesh(
+        MPI.COMM_SELF,
+        np.array([[0, 1, 2, 3], [1, 2, 3, 4]]),
+        ufl.Mesh(element),
+        x,
     )
+    tdim = mesh.topology.dim
+    mesh.topology.create_connectivity(tdim - 1, tdim)
+    mesh.topology.create_connectivity(tdim, tdim - 1)
+    f_to_c = mesh.topology.connectivity(tdim - 1, tdim)
+    c_to_f = mesh.topology.connectivity(tdim, tdim - 1)
+    # dolfinx nightly does not keep the input cell order: index everything by input cell
+    local = np.argsort(np.asarray(mesh.topology.original_cell_index))
+    boundary = [[f for f in c_to_f.links(local[c]) if len(f_to_c.links(f)) == 1] for c in range(2)]
+    assert [len(b) for b in boundary] == [3, 3]
+    facets = np.array([boundary[0][0], boundary[1][0], boundary[0][1]], dtype=np.int32)
+    values = np.array([30, 30, 40], dtype=np.int32)
+    order = np.argsort(facets)
+    facet_tags = dolfinx.mesh.meshtags(mesh, tdim - 1, facets[order], values[order])
+    cell_order = np.argsort(local)
+    cell_tags = dolfinx.mesh.meshtags(
+        mesh,
+        tdim,
+        local[cell_order].astype(np.int32),
+        np.array(cell_values, dtype=np.int32)[cell_order],
+    )
+    geometry = SimpleNamespace(
+        mesh=mesh,
+        facet_tags=facet_tags,
+        markers={"LV": (30, 2), "RV": (20, 2), "EPI": (40, 2), "BASE": (10, 2)},
+    )
+    return SimpleNamespace(geometry=geometry, cell_tags=cell_tags), facets, boundary
+
+
+def test_myocardial_facet_tags_drop_plug_facets():
+    case, facets, boundary = _two_tetrahedra_case([1, 7])
+    tags = rodero.myocardial_facet_tags(case)
+    kept = dict(zip(tags.indices.tolist(), tags.values.tolist()))
+    # the LV facet of the plug cell (second) is gone, its myocardium one and the EPI
+    # facet stay
+    assert kept == {int(boundary[0][0]): 30, int(boundary[0][1]): 40}
+    assert tags.dim == case.geometry.facet_tags.dim
+    # the input is untouched
+    assert len(case.geometry.facet_tags.indices) == 3
+    # an all-myocardium case keeps everything
+    case, _, _ = _two_tetrahedra_case([1, 2])
+    assert len(rodero.myocardial_facet_tags(case).indices) == 3
+
+
+def test_normal_fibres_is_the_cross_product_when_n0_is_missing():
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
+    V = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
+
+    def field(direction, scale=1.0):
+        f = dolfinx.fem.Function(V)
+        f.x.array[:] = np.tile(np.array(direction) * scale, f.x.array.size // 3)
+        return f
+
+    case = SimpleNamespace(f0=field([1.0, 0, 0]), s0=field([0, 1.0, 0], 2.0), n0=None)
+    n = rodero.normal_fibres(case)
+    n3 = n.x.array.reshape(-1, 3)
+    np.testing.assert_allclose(np.linalg.norm(n3, axis=1), 1.0)  # s0 has length 2
+    np.testing.assert_allclose(n3, [[0.0, 0.0, 1.0]] * len(n3))
+    given = field([0.0, 0.0, -1.0])
+    case.n0 = given
+    assert rodero.normal_fibres(case) is given
+
+
+def _unit_cube_case(plug_tag):
+    """A unit cube of 2 x 2 x 2 x 6 tetrahedra: the cells with their centroid at x < 0.5
+    tagged ``plug_tag``, the others myocardium (1)."""
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
+    tdim = mesh.topology.dim
+    cells = np.arange(mesh.topology.index_map(tdim).size_local, dtype=np.int32)
+    midpoints = dolfinx.mesh.compute_midpoints(mesh, tdim, cells)
+    values = np.where(midpoints[:, 0] < 0.5, plug_tag, 1).astype(np.int32)
+    cell_tags = dolfinx.mesh.meshtags(mesh, tdim, cells, values)
+    return SimpleNamespace(geometry=SimpleNamespace(mesh=mesh), cell_tags=cell_tags)
+
+
+def test_pulmonary_valve_centroid_is_the_plugs_centroid():
+    case = _unit_cube_case(case_module.PULMONARY_VALVE_TAG)
+    np.testing.assert_allclose(rodero.pulmonary_valve_centroid(case), [0.25, 0.5, 0.5])
+    with pytest.raises(ValueError, match="pulmonary-valve"):
+        rodero.pulmonary_valve_centroid(_unit_cube_case(7))
+
+
+def test_myocardium_range_leaves_out_plug_only_vertices():
+    # two tets: the first myocardium, the second a plug, with one vertex, (1, 1, 1), of
+    # its own
+    case, _, _ = _two_tetrahedra_case([1, 7])
+    W = dolfinx.fem.functionspace(case.geometry.mesh, ("Lagrange", 1))
+    values = W.tabulate_dof_coordinates().sum(axis=1)  # 3 at the plug's own vertex
+    assert rodero.myocardium_range(case, values) == pytest.approx((0.0, 1.0), abs=1e-12)
+    case, _, _ = _two_tetrahedra_case([1, 2])
+    assert rodero.myocardium_range(case, values) == pytest.approx((0.0, 3.0), abs=1e-12)
+
+
+@pytest.mark.slow
+def test_durrer_activation_times_on_a_biv(tmp_path):
+    import cardiac_geometries.geometry
+    import cardiac_geometries.mesh
+
+    comm = MPI.COMM_WORLD
+    folder = comm.bcast(str(tmp_path) if comm.rank == 0 else None, root=0)
+    cardiac_geometries.mesh.biv_ellipsoid(comm=comm, outdir=folder, char_length=0.5)
+    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=folder)
+    mesh = geo.mesh
+    mesh.geometry.x[:] *= 1e-2  # cm -> m
+    cells = mesh.topology.index_map(3).size_local + mesh.topology.index_map(3).num_ghosts
+    cell_tags = dolfinx.mesh.meshtags(
+        mesh,
+        3,
+        np.arange(cells, dtype=np.int32),
+        np.ones(cells, dtype=np.int32),
+    )
+    V = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
+
+    def constant(direction):
+        f = dolfinx.fem.Function(V)
+        f.x.array[:] = np.tile(direction, f.x.array.size // 3)
+        return f
+
+    case = SimpleNamespace(
+        geometry=SimpleNamespace(mesh=mesh, facet_tags=geo.ffun, markers=geo.markers),
+        cell_tags=cell_tags,
+        f0=constant([1.0, 0.0, 0.0]),
+        s0=constant([0.0, 1.0, 0.0]),
+        n0=constant([0.0, 0.0, 1.0]),
+    )
+    # this mesh has no valve plugs, and the anterior direction only needs a point on that
+    # side of the heart
+    t = rodero.durrer_activation_times(case, anterior_point=np.array([0.0, 0.1, 0.0]))
+    n = t.function_space.dofmap.index_map.size_local
+    values = t.x.array[:n]
+    assert np.all(np.isfinite(values))
+    # the global minimum, not this rank's
+    assert comm.allreduce(float(values.min()), op=MPI.MIN) == pytest.approx(130.0, abs=1e-9)
 
 
 def _tiny_case(ep_module, lat):
@@ -448,7 +632,14 @@ def _tiny_case(ep_module, lat):
     )
 
 
-def test_re_takes_the_lat_as_activation_time(split_modules):
+def _p1(case, values):
+    W = dolfinx.fem.functionspace(case.geometry.mesh, ("Lagrange", 1))
+    f = dolfinx.fem.Function(W)
+    f.x.array[:] = values
+    return f
+
+
+def test_re_takes_the_given_activation_time(split_modules):
     from beat.reaction_eikonal import FootCurrentODESolver
 
     from simcardemsx.controller import dolfin_ode_solver
@@ -456,20 +647,27 @@ def test_re_takes_the_lat_as_activation_time(split_modules):
     ep_module = split_modules["zetasplit"].ep
     lat = np.arange(8, dtype=float) * 3.0
     case = _tiny_case(ep_module, lat)
-    solver = rodero.make_ep_solver(case, ep_module, {}, "re-")
+    # the given times, not the case's LAT
+    t_a = _p1(case, 100.0 + lat)
+    for mode in ("re+", "re-"):
+        with pytest.raises(ValueError, match="t_a"):
+            rodero.make_ep_solver(case, ep_module, {}, mode)
+    solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=t_a)
     assert isinstance(solver.ode, FootCurrentODESolver)
     assert solver.pde is None
-    np.testing.assert_array_equal(solver.ode._t_a, lat)
+    np.testing.assert_array_equal(solver.ode._t_a, 100.0 + lat)
     ode = dolfin_ode_solver(solver)
     row = ode.parameters[ep_module.parameter_index("i_Stim_Amplitude")]
     assert np.all(row == 0.0)
     # re+ keeps the PDE; lat-stimulus is the plain monodomain solver, with its stimulus
-    with_pde = rodero.make_ep_solver(case, ep_module, {}, "re+")
+    with_pde = rodero.make_ep_solver(case, ep_module, {}, "re+", t_a=t_a)
     assert with_pde.pde is not None
-    plain = rodero.make_ep_solver(case, ep_module, {})
+    plain = rodero.make_ep_solver(case, ep_module, {}, "lat-stimulus")
     assert not isinstance(plain.ode, FootCurrentODESolver)
     amplitude = plain.ode.parameters[ep_module.parameter_index("i_Stim_Amplitude")]
     assert np.all(amplitude != 0.0)
+    start = plain.ode.parameters[ep_module.parameter_index("i_Stim_Start")]
+    np.testing.assert_array_equal(start, lat)
     # Every mode is built under Strang splitting, which the physics records
     for built in (solver, with_pde, plain):
         assert built.splitting == "strang"
@@ -480,7 +678,7 @@ def test_re_fires_again_after_one_period(split_modules):
     """Review Focus 5: with ``period=PCL_MS`` the foot current fires again 800 ms later."""
     ep_module = split_modules["zetasplit"].ep
     case = _tiny_case(ep_module, np.full(8, 10.0))
-    solver = rodero.make_ep_solver(case, ep_module, {}, "re-")
+    solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=_p1(case, np.full(8, 10.0)))
     ode = solver.ode.ode
     v_index = ep_module.state_index("v")
     dt, t, rises = 0.05, 0.0, []
@@ -519,3 +717,216 @@ def test_the_ep_physics_holds_no_none(fake_case):
             yield path
 
     assert list(walk(_physics(fake_case)["ep"], "ep")) == []
+
+
+# ---------------------------------------------------------------------------
+# post.py: the activation time and --media
+# ---------------------------------------------------------------------------
+
+
+def test_summarise_reports_the_ep_mode_and_the_activation_time(synthetic_log):
+    columns = post.read_columns(synthetic_log)
+    plain = post.summarise(columns, None, {}, t_end_ms=10.0)
+    assert plain["ep"] is None
+    assert "total_activation_ms" not in plain
+    summary = post.summarise(
+        columns,
+        None,
+        {},
+        t_end_ms=10.0,
+        ep="re+",
+        total_activation_ms=81.5,
+    )
+    assert summary["ep"] == "re+"
+    assert summary["total_activation_ms"] == 81.5
+    lat = post.summarise(columns, None, {}, t_end_ms=10.0, ep="lat-stimulus")
+    assert lat["ep"] == "lat-stimulus"
+    assert "total_activation_ms" not in lat
+
+
+def _tiny_frames(n=3):
+    from mpi4py import MPI
+
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
+    n_vertices = mesh.geometry.x.shape[0]
+    rng = np.random.default_rng(0)
+    frames = [
+        (2.0 * i, 0.01 * i * rng.random((n_vertices, 3)), -90.0 + 130.0 * rng.random(n_vertices))
+        for i in range(n)
+    ]
+    return mesh, frames
+
+
+def _run_folder(tmp_path):
+    run = tmp_path / "run"
+    (run / "post").mkdir(parents=True)
+    (run / "config.resolved.toml").write_text('ep_mode = "re+"\n')
+    (run / "post" / "pv_loops.png").write_bytes(b"pv")
+    (run / "post" / "ecg.png").write_bytes(b"ecg")
+    return run
+
+
+def test_media_skip_without_pyvista(tmp_path, monkeypatch):
+    mesh, frames = _tiny_frames()
+    run, media = _run_folder(tmp_path), tmp_path / "media"
+    monkeypatch.setitem(sys.modules, "pyvista", None)
+    with pytest.warns(UserWarning, match="pyvista is not available: the media are skipped"):
+        post.write_media(media, mesh, frames, run, ["post.py", "--media"], view_direction=None)
+    assert not (media / "rodero_heart.gif").exists()
+    assert not media.exists()
+
+
+def test_media_writes_the_gif_the_copies_and_the_provenance(tmp_path, monkeypatch):
+    pytest.importorskip("pyvista")
+    imageio = pytest.importorskip("imageio")
+    mesh, frames = _tiny_frames(5)
+    run, media = _run_folder(tmp_path), tmp_path / "media"
+    seen = []
+
+    def drawing_provenance():
+        seen.append(sorted(p.name for p in media.glob("*")) if media.exists() else [])
+        return {"git_commit": "abc123", "git_dirty": False}
+
+    monkeypatch.setattr(post, "drawing_provenance", drawing_provenance)
+    post.write_media(
+        media,
+        mesh,
+        frames,
+        run,
+        ["post.py", "--media"],
+        view_direction=np.array([1.0, 0.0, 0.0]),
+    )
+    assert seen == [[]]
+    gif = media / "rodero_heart.gif"
+    assert gif.stat().st_size <= 2_000_000
+    shape = imageio.v3.improps(gif).shape
+    assert shape[0] == 5
+    assert shape[2] <= 640
+    assert (media / "rodero_pv_loops.png").read_bytes() == b"pv"
+    assert (media / "rodero_ecg.png").read_bytes() == b"ecg"
+    data = json.loads((media / "provenance.json").read_text())
+    assert data["provenance"]["git_commit"] == "abc123"
+    assert "rodero_05" in data["runs"]
+
+
+def test_media_strides_to_at_most_100_frames(tmp_path, monkeypatch):
+    mesh, frames = _tiny_frames(1)
+    frames = frames * 250
+    run, media = _run_folder(tmp_path), tmp_path / "media"
+    shown = []
+    monkeypatch.setattr(post, "media_available", lambda: True)
+    monkeypatch.setattr(
+        post,
+        "animate",
+        lambda path, meshes, frame, n, **kw: shown.append(n),
+    )
+    post.write_media(media, mesh, frames, run, ["post.py"], view_direction=None)
+    assert shown == [84]  # a stride of 3 over 250 frames
+
+
+def test_plot_ecg_gives_every_lead_its_own_y_axis(tmp_path):
+    pytest.importorskip("matplotlib")
+    leads = [lead for row in post.ECG_LAYOUT for lead in row]
+    rows = [
+        {"t_ms": float(i), **{lead: (k + 1) * float(i) for k, lead in enumerate(leads)}}
+        for i in range(5)
+    ]
+    captured = []
+    from matplotlib.figure import Figure
+
+    original = Figure.savefig
+    Figure.savefig = lambda self, *a, **k: captured.append(self)  # type: ignore[method-assign]
+    try:
+        post.plot_ecg(rows, tmp_path / "ecg.png")
+    finally:
+        Figure.savefig = original  # type: ignore[method-assign]
+    tops = [ax.get_ylim()[1] for ax in captured[0].axes]
+    assert len(set(round(t, 6) for t in tops)) == len(tops)
+
+
+def test_settling_reaches_the_static_equilibrium(split_modules):
+    """The settled start on the D1/D2 element, under a constant tension at rest:
+    repeating the solve at rest, inertia and damping included, ends where a
+    ``StaticProblem`` of the same model and inputs lands in one solve, which one dynamic
+    solve alone is far from; every solve is accepted, so the backend's stretch is the
+    settled one. Settling refuses a backend whose step is not frozen, and gives up after
+    ``max_solves``."""
+    import pulse
+    from conftest import SNES_ATOL, _dynamic_mechanics
+
+    from simcardemsx.backends import GeneratedActivation
+
+    _, mech = split_modules["zetasplit"]
+    problem, backend = _dynamic_mechanics(mech, dt_ms=2.0)
+    reference = GeneratedActivation(
+        mech,
+        problem.geometry.mesh,
+        problem.model.material.f0,
+        quadrature_degree=2,
+    )
+    petsc_options = pulse.StaticProblem.default_parameters()["petsc_options"]
+    petsc_options["snes_atol"] = SNES_ATOL
+    static = pulse.StaticProblem(
+        model=dataclasses.replace(problem.model, active=reference),
+        geometry=problem.geometry,
+        bcs=problem.bcs,
+        parameters={"petsc_options": petsc_options},
+    )
+    for b in (backend, reference):
+        for name, value in {"XS": 0.01, "XW": 0.005}.items():  # gate 4's peak inputs
+            b.inputs[name].x.array[:] = value
+
+    backend.begin_step(0.0, 2.0)
+    with pytest.raises(ValueError, match="frozen"):
+        rodero.settle_at_rest(problem, backend, rtol=1e-9, window=1, max_solves=10)
+    backend.begin_step(0.0, 0.0)
+    with pytest.raises(ValueError, match="window"):
+        rodero.settle_at_rest(problem, backend, rtol=1e-9, window=0, max_solves=10)
+
+    with pytest.raises(RuntimeError, match="of 1 solves"):
+        rodero.settle_at_rest(problem, backend, rtol=1e-9, window=1, max_solves=1)
+    one_solve = problem.u.x.array.copy()
+    changes = rodero.settle_at_rest(problem, backend, rtol=1e-9, window=10, max_solves=5000)
+
+    assert static.solve()
+    reference.post_solve()
+    settled = static.u.x.array
+    scale = np.abs(settled).max()
+    assert scale > 1e-5  # 0.1 % of the 1 cm element: the tension does move it
+    assert max(changes[-10:]) <= 1e-9 < changes[0]
+    assert np.abs(one_solve - settled).max() > 1e-2 * scale
+    np.testing.assert_allclose(problem.u.x.array, settled, rtol=0, atol=1e-7 * scale)
+    np.testing.assert_allclose(
+        backend.lmbda_prev.x.array,
+        reference.lmbda_prev.x.array,
+        rtol=1e-7,
+    )
+
+
+def test_the_settling_tolerance_is_physics(fake_case, monkeypatch):
+    before = _physics(fake_case)
+    assert before["start"] == {
+        "settle_rtol": rodero.SETTLE_RTOL,
+        "settle_window": rodero.SETTLE_WINDOW,
+        "settle_max_solves": rodero.SETTLE_MAX_SOLVES,
+    }
+    monkeypatch.setattr(rodero, "SETTLE_RTOL", rodero.SETTLE_RTOL / 10)
+    assert physics_hash(_physics(fake_case)) != physics_hash(before)
+
+
+def test_settling_does_not_stop_at_a_turning_point():
+    """One solve that barely moves ``u``, as at an oscillation's turning point, is not
+    rest: settling stops only after ``window`` such solves in a row."""
+    steps = [1.0, 1e-9, 0.5, 1e-9, 1e-9, 1e-9]
+    u = SimpleNamespace(x=SimpleNamespace(array=np.array([10.0, -2.0])))
+
+    def solve() -> bool:
+        u.x.array = u.x.array + steps.pop(0)
+        return True
+
+    problem: Any = SimpleNamespace(u=u, solve=solve)
+    backend: Any = SimpleNamespace(dt=SimpleNamespace(value=0.0), post_solve=lambda: None)
+    changes = rodero.settle_at_rest(problem, backend, rtol=1e-6, window=3, max_solves=10)
+    assert len(changes) == 6
+    assert changes[1] < 1e-6 < changes[2]
+    assert not steps
