@@ -1,0 +1,358 @@
+{
+  "provenance": {
+    "git_commit": "9ca5e7b7a4af66ec9d2701dfe87e0b40c36d5661",
+    "git_dirty": false,
+    "versions": {
+      "simcardemsx": "0.3.0",
+      "fenics-dolfinx": "0.11.0.post0",
+      "fenicsx-pulse": "0.11.1",
+      "fenicsx-beat": "0.16.0",
+      "gotranx": "2.11.0",
+      "crossbridge": "0.3.4",
+      "io4dolfinx": "1.3.0",
+      "numpy": "2.4.6",
+      "petsc4py": "3.25.1"
+    },
+    "n_ranks": 1,
+    "utc": "2026-11-29T19:19:39.320740+00:00"
+  },
+  "runs": {
+    "circulation_biv": {
+      "t_end": 1000.0,
+      "scheme": "monolithic",
+      "ep_mode": "durrer",
+      "ep_refine": 2,
+      "ep_backend": "c",
+      "ep_threads": 4,
+      "dt_mech": 2.0,
+      "outdir": "output/showcase",
+      "tref": 4.0,
+      "save_every": 2.0,
+      "save_every_ep": 1.0,
+      "checkpoint_every": 50.0,
+      "restart": false,
+      "overwrite": false,
+      "dt_ep": 0.05,
+      "period_ms": 1000.0,
+      "odefile": {
+        "path": "examples/odefiles/composed/torord_land_zeta.ode",
+        "name": "torord_land_zeta.ode",
+        "sha256": "bd5181ab2d5ee61f9b568770cd5ae1468ee262bee83a9347f1eefd7b1f4e4de6"
+      },
+      "cell_model": {
+        "source": "composed",
+        "split": "zeta",
+        "glue_sha256": "f90070fa14fc669126962ea9699ca9254827e2508369f02b96d46e0e53689df5",
+        "odezoo": {
+          "torord_dyn_cl": "github-11e463d",
+          "land_2017": "github-6e5a5aa"
+        },
+        "land_calibration": {
+          "ca50_ref": 0.805,
+          "Tref": 120000.0,
+          "ku": 40.0,
+          "kuw": 182.0,
+          "kws": 12.0,
+          "nTm": 2.4
+        },
+        "initial_states": {
+          "B": 1.0
+        }
+      },
+      "geometry": {
+        "char_length_mm": 10.0,
+        "base_normal": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "mesh_unit": "m",
+        "atlas": {
+          "mode": -1,
+          "std": 0,
+          "case": "ED",
+          "clipped": true
+        },
+        "fibres": {
+          "space": "Quadrature_6",
+          "ldrb_angles": {
+            "alpha_endo_lv": 60,
+            "alpha_epi_lv": -60,
+            "alpha_endo_rv": 90,
+            "alpha_epi_rv": -25,
+            "beta_endo_lv": -20,
+            "beta_epi_lv": 20,
+            "beta_endo_rv": 0,
+            "beta_epi_rv": 20
+          }
+        }
+      },
+      "ep": {
+        "ode_element": [
+          "P",
+          1
+        ],
+        "cell_scheme": "rush_larsen_2",
+        "splitting": "strang",
+        "chi_per_mm": 140.0,
+        "C_m_uF_per_mm2": 0.01,
+        "ode_parameters": {
+          "i_Stim_Period": 1000.0
+        },
+        "mesh": {
+          "refine_option": "parent_cell_and_facet",
+          "fibres": {
+            "space": "DG_0",
+            "ldrb_angles": {
+              "alpha_endo_lv": 60,
+              "alpha_epi_lv": -60,
+              "alpha_endo_rv": 90,
+              "alpha_epi_rv": -25,
+              "beta_endo_lv": -20,
+              "beta_epi_lv": 20,
+              "beta_endo_rv": 0,
+              "beta_epi_rv": 20
+            }
+          },
+          "layers": {
+            "endo_size": 0.3,
+            "epi_size": 0.3
+          }
+        },
+        "steady_state": {
+          "beats": 200,
+          "bcl_ms": 1000.0,
+          "dt_ms": 0.05
+        },
+        "calibration": {
+          "start": "Niederer",
+          "rtol": 0.02,
+          "targets_mm_per_ms": {
+            "longitudinal": 0.6,
+            "transverse": 0.3
+          }
+        },
+        "durrer": {
+          "endocardial_cv_mm_per_ms": 2.0,
+          "max_height": 0.85,
+          "anterior_point": "centroid of PV_ED.stl",
+          "stimulus": {
+            "amplitude": 40.0,
+            "duration": 2.0
+          },
+          "root_sites": {
+            "LV anterior paraseptal": {
+              "surface": "LV",
+              "height": 0.7,
+              "position": 60.0,
+              "delay": 0.0
+            },
+            "LV mid-septal": {
+              "surface": "LV",
+              "height": 0.5,
+              "position": 0.0,
+              "delay": 0.0
+            },
+            "LV posterior paraseptal": {
+              "surface": "LV",
+              "height": 0.33,
+              "position": -60.0,
+              "delay": 0.0
+            },
+            "RV septal": {
+              "surface": "RV",
+              "height": 0.5,
+              "position": "septal",
+              "delay": 5.0
+            },
+            "RV free wall": {
+              "surface": "RV",
+              "height": 0.4,
+              "position": "free",
+              "delay": 5.0
+            }
+          }
+        },
+        "eikonal": {
+          "sources": [
+            "LV",
+            "RV"
+          ],
+          "t0_ms": 0.0,
+          "period_ms": 1000.0,
+          "cv_m_per_s": {
+            "fibre": 0.29,
+            "sheet": 0.19333333333333333,
+            "normal": 0.09666666666666666
+          },
+          "foot": {
+            "A": 0.91,
+            "tau_F": 0.25,
+            "V_th": -30.0,
+            "duration": 5.0
+          }
+        }
+      },
+      "mechanics": {
+        "quadrature_degree": 6,
+        "u_space": "P_2",
+        "rho_kg_per_m3": 1000.0,
+        "material": {
+          "units": "SI base units (Pa, Pa s)",
+          "HolzapfelOgden": {
+            "a": 2280.0,
+            "b": 9.726,
+            "a_f": 1685.0,
+            "b_f": 15.779,
+            "a_s": 0.0,
+            "b_s": 0.0,
+            "a_fs": 0.0,
+            "b_fs": 0.0
+          },
+          "Compressible": {
+            "kappa": 1000000.0
+          },
+          "Viscous": {
+            "eta": 100.0
+          }
+        },
+        "robin_Pa_per_m": {
+          "EPI": 100000.0,
+          "BASE": 1000000.0
+        },
+        "robin_damping_Pa_s_per_m": {
+          "EPI": 5000.0,
+          "BASE": 5000.0
+        },
+        "dirichlet": {
+          "BASE": "u_x = 0 (sliding in its plane)"
+        }
+      },
+      "circulation": {
+        "drop_components": [
+          "timing",
+          "LV",
+          "RV"
+        ],
+        "scheme": "backward_euler",
+        "time_unit": "s",
+        "ode": {
+          "name": "regazzoni2020.ode",
+          "sha256": "39882325ed4c5eb4580161a5dfe7fc2cfb3ec39591aa1f15f9cc7397f17ba0bd"
+        },
+        "parameters": {
+          "RR": 1.0,
+          "valve_steepness": 200.0,
+          "Rmin_MV": 0.0075,
+          "Rmax_MV": 75006.2,
+          "Rmin_AV": 0.0075,
+          "Rmax_AV": 75006.2,
+          "Rmin_TV": 0.0075,
+          "Rmax_TV": 75006.2,
+          "Rmin_PV": 0.0075,
+          "Rmax_PV": 75006.2,
+          "R_AR_SYS": 0.733,
+          "C_AR_SYS": 1.372,
+          "R_VEN_SYS": 0.32,
+          "C_VEN_SYS": 11.363,
+          "L_AR_SYS": 0.005,
+          "L_VEN_SYS": 0.0005,
+          "R_AR_PUL": 0.046,
+          "C_AR_PUL": 20.0,
+          "R_VEN_PUL": 0.0015,
+          "C_VEN_PUL": 16.0,
+          "L_AR_PUL": 0.0005,
+          "L_VEN_PUL": 0.0005,
+          "EA_LA": 0.07,
+          "EB_LA": 0.18,
+          "TC_LA": 0.17,
+          "TR_LA": 0.17,
+          "V0_LA": 4.0,
+          "tC_eff_LA": 0.9,
+          "tR_eff_LA": 0.07000000000000006,
+          "EA_LV": 4.482,
+          "EB_LV": 0.17,
+          "TC_LV": 0.25,
+          "TR_LV": 0.4,
+          "V0_LV": 42.0,
+          "tC_eff_LV": 0.1,
+          "tR_eff_LV": 0.35,
+          "EA_RA": 0.06,
+          "EB_RA": 0.07,
+          "TC_RA": 0.17,
+          "TR_RA": 0.17,
+          "V0_RA": 4.0,
+          "tC_eff_RA": 0.9,
+          "tR_eff_RA": 0.07000000000000006,
+          "EA_RV": 0.2,
+          "EB_RV": 0.029,
+          "TC_RV": 0.25,
+          "TR_RV": 0.4,
+          "V0_RV": 16.0,
+          "tC_eff_RV": 0.1,
+          "tR_eff_RV": 0.35,
+          "start_withdrawal": 0.0,
+          "end_withdrawal": 0.0,
+          "start_infusion": 0.0,
+          "end_infusion": 0.0,
+          "flow_withdrawal": 0.0,
+          "flow_infusion": 0.0
+        }
+      },
+      "initial_state": {
+        "prestress_ramp_steps": 20,
+        "inflation_steps": 19,
+        "circuit_limit_cycle": {
+          "beats": 10,
+          "dt_s": 0.001
+        }
+      },
+      "provenance": {
+        "git_commit": "fda2682bc9710f886146c4158e480598334602bb",
+        "git_dirty": false,
+        "versions": {
+          "simcardemsx": "0.3.0",
+          "fenics-dolfinx": "0.11.0.post0",
+          "fenicsx-pulse": "0.11.1",
+          "fenicsx-beat": "0.16.0",
+          "gotranx": "2.11.0",
+          "crossbridge": "0.3.4",
+          "io4dolfinx": "1.3.0",
+          "numpy": "2.4.6",
+          "petsc4py": "3.25.1"
+        },
+        "n_ranks": 1,
+        "utc": "2026-11-29T19:00:09.690644+00:00"
+      },
+      "history": [
+        {
+          "git_commit": "fda2682bc9710f886146c4158e480598334602bb",
+          "git_dirty": false,
+          "versions": {
+            "simcardemsx": "0.3.0",
+            "fenics-dolfinx": "0.11.0.post0",
+            "fenicsx-pulse": "0.11.1",
+            "fenicsx-beat": "0.16.0",
+            "gotranx": "2.11.0",
+            "crossbridge": "0.3.4",
+            "io4dolfinx": "1.3.0",
+            "numpy": "2.4.6",
+            "petsc4py": "3.25.1"
+          },
+          "n_ranks": 1,
+          "utc": "2026-11-29T18:41:11.581003+00:00"
+        }
+      ]
+    }
+  },
+  "command": [
+    "python3",
+    "post.py",
+    "--output-dir",
+    "output/showcase",
+    "--media",
+    "--media-dir",
+    "media"
+  ],
+  "date": "2026-11-29T19:19:42+00:00"
+}
