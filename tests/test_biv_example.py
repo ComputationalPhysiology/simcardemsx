@@ -889,8 +889,8 @@ def test_biv_media_at_most_100_frames(tmp_path, monkeypatch):
 
 def test_biv_media_frame_times_are_the_saved_u_times_every_10_ms():
     times = [float(t) for t in range(0, 61, 2)]
-    assert post.frame_times(times, 10.0) == [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]  # not the end
-    assert post.frame_times([0.0, 3.0, 6.0], 10.0) == [0.0]
+    assert post.frame_times(times, 60.0, 10.0) == [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]  # not t_end
+    assert post.frame_times([0.0, 3.0, 6.0], 10.0, 10.0) == [0.0]
     assert post.last_at_or_before([0.0, 4.0, 9.0], 8.0) == 4.0
 
 
@@ -928,9 +928,70 @@ def test_clip_gif_refuses_a_wide_window(tmp_path):
         )  # fmt: skip
 
 
+def test_clip_gif_keeps_the_heart_clear_of_the_colour_bars(tmp_path):
+    """In every frame, the window's columns between each colour bar and the scene box hold
+    only the background over the bars' height: neither half reaches into a bar, even in
+    a frame displaced far outwards."""
+    pytest.importorskip("pyvista")
+    imageio = pytest.importorskip("imageio")
+    views = importlib.import_module("circulation_biv.views")
+    ep, mech = _halves(3)
+    for half in (ep, mech):  # the last frame moves both halves 0.4 outwards, to the bars
+        half[4][2] = half[4][2] + np.array([0.0, -0.4, 0.0])
+    path = tmp_path / "clip.gif"
+    views.clip_gif(
+        path, ep, mech, lambda i: f"t = {i} ms",
+        view_up=(0.0, 0.0, 1.0), normal=(1.0, 0.0, 0.0), origin=(0.5, 0.5, 0.5),
+        clims=((0.0, 1.0), (0.0, 1.0)),
+    )  # fmt: skip
+    frames = imageio.v3.imread(path, index=None)[..., :3]
+    width, height = views.GIF_SIZE
+    box = (0.5 - views.SCENE_HALF[0] / 2, 0.5 + views.SCENE_HALF[0] / 2)
+    left_gap = (views.BAR_X[0] + views.BAR_WIDTH, box[0])
+    right_gap = (box[1], views.BAR_X[1])
+    rows = slice(int(0.15 * height) + 2, int(0.85 * height) - 2)
+    for lo, hi in (left_gap, right_gap):
+        assert hi - lo >= 0.03  # some white between bar and heart
+        columns = slice(int(np.ceil(lo * width)) + 1, int(hi * width) - 1)
+        for k, image in enumerate(frames):
+            strip = image[rows, columns]
+            assert (strip == image[2, 2]).all(), f"frame {k}: something drawn in {lo}..{hi}"
+
+
+def test_frame_scene_fits_the_points_in_the_box_through_vtk():
+    """The camera of :func:`views.frame_scene` puts every point inside the scene box, as
+    VTK's own camera projects them, and touches the box."""
+    pyvista = pytest.importorskip("pyvista")
+    from vtkmodules.vtkRenderingCore import vtkCoordinate
+
+    views = importlib.import_module("circulation_biv.views")
+    rng = np.random.default_rng(1)
+    normal = np.array([0.3, -0.8, 0.5]) / np.linalg.norm([0.3, -0.8, 0.5])
+    sets = [rng.normal(size=(150, 3)) * [3.0, 1.0, 0.5] + [10.0, 0.0, 0.0] for _ in range(3)]
+    width, height = views.GIF_SIZE
+    position, focal, up = views.frame_scene(sets, normal, (0.0, 0.0, 1.0), aspect=width / height)
+    plotter = pyvista.Plotter(off_screen=True, window_size=[width, height])
+    try:
+        plotter.add_mesh(pyvista.PolyData(np.vstack(sets)))
+        plotter.camera.view_angle = views.VIEW_ANGLE
+        plotter.camera_position = [tuple(position), tuple(focal), tuple(up)]
+        plotter.render()
+        coordinate = vtkCoordinate()
+        coordinate.SetCoordinateSystemToWorld()
+        projected = []
+        for p in np.vstack(sets):
+            coordinate.SetValue(*p)
+            projected.append(coordinate.GetComputedDoubleViewportValue(plotter.renderer))
+    finally:
+        plotter.close()
+    ndc = 2.0 * np.array(projected) / [width, height] - 1.0
+    assert (np.abs(ndc) <= np.array(views.SCENE_HALF) + 1e-6).all()
+    assert np.isclose(np.abs(ndc / views.SCENE_HALF).max(), 1.0, atol=1e-3)
+
+
 def test_biv_media_a_1000_ms_beat_gives_100_frames_10_ms_apart():
     saved = [2.0 * i for i in range(501)]  # 0 .. 1000 ms, every 2 ms
-    times = post.frame_times(saved)
+    times = post.frame_times(saved, 1000.0)
     assert len(times) == 100
     assert np.allclose(np.diff(times), 10.0) and times[-1] == 990.0
     n = len(times)
@@ -948,5 +1009,39 @@ def test_biv_media_from_results_skips_before_building_frames(tmp_path, monkeypat
     monkeypatch.setattr(post, "media_frames", fail)
     media = tmp_path / "media"
     with pytest.warns(UserWarning, match="pyvista is not available: the media are skipped"):
-        post.media_from_results(media, tmp_path, {}, {}, {}, {}, _frame(), ["post.py"])
+        post.media_from_results(
+            media, tmp_path, {}, {}, {}, {}, _frame(), ["post.py"], t_end=1000.0,
+        )  # fmt: skip
     assert not media.exists()
+
+
+def test_biv_media_frames_of_a_run_that_stopped_early():
+    """The frames run up to the run's ``t_end``, not its last saved time: a 1000 ms run
+    that stopped at 440 ms keeps its 440 ms frame."""
+    saved = [2.0 * i for i in range(221)]  # 0 .. 440 ms, every 2 ms
+    assert post.frame_times(saved, 1000.0) == [10.0 * i for i in range(45)]
+
+
+def test_biv_media_a_run_that_saved_only_t0_gives_one_frame():
+    assert post.frame_times([0.0], 1000.0) == [0.0]
+
+
+def test_biv_media_from_results_frames_up_to_the_run_end(tmp_path, monkeypatch):
+    """``--media`` draws the frames up to the run's ``t_end``: one frame for a run that
+    saved ``u`` only at t = 0, rather than saying it saved none."""
+    built, written = [], []
+
+    def media_frames(times, *args):
+        built.append(list(times))
+        return "ep", "mech"
+
+    monkeypatch.setattr(post, "media_available", lambda: True)
+    monkeypatch.setattr(post, "media_frames", media_frames)
+    monkeypatch.setattr(post, "write_media", lambda *args: written.append(args[3]))
+    saved_u = {0.0: np.zeros(3)}
+    funcs = {"u": None}
+    post.media_from_results(
+        tmp_path / "media", tmp_path, {}, {"v": {0.0: 0}}, funcs, {"u": saved_u}, _frame(),
+        ["post.py"], t_end=1000.0,
+    )  # fmt: skip
+    assert built == written == [[0.0]]

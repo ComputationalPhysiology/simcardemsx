@@ -8,7 +8,7 @@ as point data, and draws them.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -164,6 +164,18 @@ GIF_SIZE = (640, 520)
 GIF_BYTES = 2_000_000
 #: The outline of the rest configuration, in grey.
 OUTLINE = "#8c8c8c"
+#: The GIF camera's vertical view angle, in degrees (VTK's default).
+VIEW_ANGLE = 30.0
+#: The GIF's two vertical colour bars: the viewport x of each one's left edge, and their
+#: width, which holds each bar's labels and title.
+BAR_X = (0.02, 0.90)
+BAR_WIDTH = 0.08
+#: The half-width and half-height, in normalized device coordinates (-1 to 1), of the box
+#: in the middle of the GIF's window that every point drawn is framed in: viewport x and y
+#: in [0.14, 0.86], clear of both colour bars, the titles and the caption.
+SCENE_HALF = (0.72, 0.72)
+#: The gap between the GIF's two halves, as a fraction of the heart's width.
+GAP = 0.1
 
 #: One half's frames: ``(grid, rest_points, scalar_name, values_per_frame, u_per_frame)``.
 #: ``grid`` is a pyvista grid built on a P1 space (``dolfinx.plot.vtk_mesh``), ``rest_points``
@@ -202,6 +214,62 @@ def _outline(grid: pyvista.DataSet, normal: np.ndarray, origin: np.ndarray, keep
     )
 
 
+def frame_scene(
+    point_sets: Iterable[np.ndarray],
+    normal: Sequence[float],
+    up: Sequence[float],
+    *,
+    aspect: float,
+    view_angle: float = VIEW_ANGLE,
+    half: tuple[float, float] = SCENE_HALF,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A perspective camera ``(position, focal_point, view_up)`` looking along ``-normal``
+    with ``up`` up, under which every point of ``point_sets`` (arrays ``(n, 3)``) projects
+    inside the window's central box ``|x| <= half[0]``, ``|y| <= half[1]`` (normalized
+    device coordinates), for a window of ``aspect`` = width / height and a vertical view
+    angle of ``view_angle`` degrees.
+
+    The focal point is the middle of the points' extent along the camera's three axes. A
+    point at depth ``d`` in front of the camera and ``x`` to the right of the focal point
+    projects to ``x / (d tan(view_angle / 2) aspect)``, so the camera stands at the
+    smallest distance at which no point lies outside the box, and the farthest one out
+    touches it. Only maxima over the points are kept, so the sets can be many frames.
+    """
+    n = np.asarray(normal, dtype=float)
+    n = n / np.linalg.norm(n)
+    u = np.asarray(up, dtype=float)
+    u = u - (u @ n) * n
+    u = u / np.linalg.norm(u)
+    axes = np.stack([np.cross(u, n), u, n])  # the camera's right, up and backwards
+    t = np.tan(np.radians(view_angle) / 2)
+    kx, ky = half[0] * t * aspect, half[1] * t
+    lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
+    reach = np.full(4, -np.inf)
+    for points in point_sets:
+        q = np.asarray(points, dtype=float).reshape(-1, 3) @ axes.T
+        if not len(q):
+            continue
+        lo, hi = np.minimum(lo, q.min(0)), np.maximum(hi, q.max(0))
+        x, y, b = q[:, 0], q[:, 1], q[:, 2]  # b: towards the camera
+        reach = np.maximum(
+            reach,
+            [(b + x / kx).max(), (b - x / kx).max(), (b + y / ky).max(), (b - y / ky).max()],
+        )
+    if not np.isfinite(lo).all():
+        raise ValueError("there are no points to frame")
+    c = (lo + hi) / 2
+    # The camera's distance from the focal point, the smallest at which every point's
+    # depth (distance - (b - c_b)) is at least |x - c_x| / kx and |y - c_y| / ky.
+    distance = (
+        max(reach[0] - c[0] / kx, reach[1] + c[0] / kx, reach[2] - c[1] / ky, reach[3] + c[1] / ky)
+        - c[2]
+    )
+    if not distance > hi[2] - c[2]:
+        raise ValueError("the points have no extent across the view to frame")
+    focal = c @ axes
+    return focal + distance * n, focal, u
+
+
 def clip_gif(
     path: Path,
     ep_frames: HalfFrames,
@@ -224,11 +292,13 @@ def clip_gif(
     ``clims[1]``), right. Both are warped by their ``u`` and drawn with a grey outline of
     the rest configuration (the mechanics mesh's, exactly cut). The camera sits on the side
     ``normal`` points to, which looks at the EP half's cut face. The mechanics half's cut
-    face points away from it, so
-    that half is turned half a turn about the vertical axis through ``origin`` and set
-    beside the other: the two cut faces then show the cavities, and a point is where it
-    was, mirrored. ``frame(i)``, if given, is frame ``i``'s caption, bottom right. Two vertical
-    colour bars stand at the window's edges, clear of the heart.
+    face points away from it, so that half is turned half a turn about the vertical axis
+    through ``origin`` and set beside the other, :data:`GAP` of the heart's width apart over
+    every frame: the two cut faces then show the cavities, and a point is where it was,
+    mirrored. ``frame(i)``, if given, is frame ``i``'s caption, bottom right. Two vertical
+    colour bars stand at the window's edges (:data:`BAR_X`), and the camera
+    (:func:`frame_scene`) frames every point of every frame in the box between them
+    (:data:`SCENE_HALF`), so neither bar covers the heart.
     """
     if size[0] > 640:
         raise ValueError(f"a GIF is at most 640 px wide, not {size[0]}")
@@ -239,26 +309,49 @@ def clip_gif(
     up = up - (up @ n) * n  # in the picture plane
     up = up / np.linalg.norm(up)
     right = np.cross(up, n)  # the camera at +n, looking along -n, has this to its right
-    ep_grid, mech_grid = ep_frames[0], mech_frames[0]
-    lo = np.minimum(ep_grid.points.min(0), mech_grid.points.min(0))
-    hi = np.maximum(ep_grid.points.max(0), mech_grid.points.max(0))
-    width = float((hi - lo) @ np.abs(right))
-    shift = 0.55 * width * right
-
-    def place(points: np.ndarray, turned: bool) -> np.ndarray:
-        q = points - o
-        if turned:
-            q = 2.0 * np.outer(q @ up, up) - q
-            return o + q + shift
-        return o + q - shift
-
+    mech_grid = mech_frames[0]
     halves = []
     for (grid, rest, name, values, us), keep_normal, turned in (
         (ep_frames, False, False),
         (mech_frames, True, True),
     ):
         surface, dofs = _half(grid, n, o, keep_normal)
-        halves.append((surface, dofs, np.asarray(rest, dtype=float), name, values, us, turned))
+        outline = _outline(mech_grid, n, o, keep_normal=keep_normal)
+        rest = np.asarray(rest, dtype=float)
+        halves.append((surface, dofs, rest, name, values, us, turned, outline))
+    n_frames = len(halves[0][5])
+
+    def unplaced(half: tuple) -> Iterator[np.ndarray]:
+        """A half's points as drawn, before placing: its outline, its rest surface and its
+        surface in every frame."""
+        _, dofs, rest, _, _, us, _, outline = half
+        yield np.asarray(outline.points)
+        yield rest[dofs]
+        for i in range(n_frames):
+            yield (rest + np.asarray(us[i]))[dofs]
+
+    # Each half reaches this far to the right of the origin before placing. The left half
+    # (shifted left) ends at reach - shift, and the turned one (mirrored, shifted right)
+    # starts at shift - reach, so this shift leaves GAP of the heart's width between them.
+    reach = [
+        max(float(((q - o) @ right).max(initial=-np.inf)) for q in unplaced(h)) for h in halves
+    ]
+    heart = np.asarray(mech_grid.points) @ right
+    shift = 0.5 * (sum(reach) + GAP * float(heart.max() - heart.min())) * right
+
+    def place(points: np.ndarray, turned: bool) -> np.ndarray:
+        q = np.asarray(points) - o
+        if turned:
+            q = 2.0 * np.outer(q @ up, up) - q
+            return o + q + shift
+        return o + q - shift
+
+    position, focal, view_up_ = frame_scene(
+        (place(q, h[6]) for h in halves for q in unplaced(h)),
+        n,
+        up,
+        aspect=size[0] / size[1],
+    )
     plotter = pyvista.Plotter(
         off_screen=True,
         window_size=list(size),
@@ -266,10 +359,9 @@ def clip_gif(
         theme=pyvista.themes.DocumentTheme(),
     )
     try:
-        for k, (surface, dofs, rest, name, values, us, turned) in enumerate(halves):
+        for k, (surface, dofs, rest, name, values, us, turned, outline) in enumerate(halves):
             surface[name] = np.zeros(len(dofs))
             surface.points = place(rest[dofs], turned)
-            outline = _outline(mech_grid, n, o, keep_normal=turned)
             outline.points = place(np.asarray(outline.points), turned)
             plotter.add_mesh(outline, color=OUTLINE, line_width=1, opacity=0.6)
             actor = plotter.add_mesh(
@@ -284,41 +376,43 @@ def clip_gif(
                 title=name,
                 mapper=actor.mapper,
                 vertical=True,
-                position_x=0.02 if k == 0 else 0.88,
+                position_x=BAR_X[k],
                 position_y=0.15,
-                width=0.08,
+                width=BAR_WIDTH,
                 height=0.7,
                 n_labels=5,
                 fmt="%.3g",
                 title_font_size=11,
                 label_font_size=10,
             )
-        titles = ("fine EP mesh", "mechanics mesh")
-        for k, text in enumerate(titles):
-            plotter.add_text(
+        plotter.camera.view_angle = VIEW_ANGLE
+        plotter.camera_position = [tuple(position), tuple(focal), tuple(view_up_)]
+        # Each title is centred over its half's rest surface, as projected at the focal depth.
+        scale = 0.5 / (
+            float(np.linalg.norm(position - focal))
+            * np.tan(np.radians(VIEW_ANGLE) / 2)
+            * size[0]
+            / size[1]
+        )
+        for k, (text, half) in enumerate(zip(("fine EP mesh", "mechanics mesh"), halves)):
+            x = half[0].points @ right
+            title = plotter.add_text(
                 text,
-                position=(0.22, 0.93) if k == 0 else (0.62, 0.93),
+                position=(0.5 + scale * (0.5 * (x.min() + x.max()) - focal @ right), 0.93),
                 viewport=True,
                 font_size=9,
                 name=f"title{k}",
             )
-        placed = np.vstack([h[0].points for h in halves])
-        centre = (placed.min(0) + placed.max(0)) / 2
-        extent = float(np.linalg.norm(placed.max(0) - placed.min(0)))
-        plotter.camera_position = [
-            tuple(centre + 1.6 * extent * n),
-            tuple(centre),
-            tuple(float(v) for v in up),
-        ]
+            title.prop.justification_horizontal = "center"
         path.parent.mkdir(parents=True, exist_ok=True)
         plotter.open_gif(str(path), fps=fps)
-        n_frames = len(halves[0][4])
         for i in range(n_frames):
-            for surface, dofs, rest, name, values, us, turned in halves:
+            for surface, dofs, rest, name, values, us, turned, _ in halves:
                 surface.points = place((rest + np.asarray(us[i]))[dofs], turned)
                 surface[name] = np.asarray(values[i])[dofs]
             if frame is not None:
                 plotter.add_text(frame(i), position="lower_right", font_size=9, name="caption")
+            plotter.renderer.reset_camera_clipping_range()
             plotter.write_frame()
     finally:
         plotter.close()

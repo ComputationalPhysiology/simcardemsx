@@ -591,14 +591,21 @@ def _views():
     return views
 
 
-def frame_times(saved_times: Sequence[float], every_ms: float = FRAME_EVERY_MS) -> list[float]:
-    """The times of ``saved_times`` that are whole multiples of ``every_ms``, before the
-    last saved one (the run's end): a 1000 ms beat gives exactly 100 frames."""
-    end = max(saved_times, default=0.0)
+def frame_times(
+    saved_times: Sequence[float],
+    t_end: float,
+    every_ms: float = FRAME_EVERY_MS,
+) -> list[float]:
+    """The times of ``saved_times`` (ms) that are whole multiples of ``every_ms`` in
+    ``[0, t_end)``, ``t_end`` being the run's own end time (its ``--t-end``), not its last
+    saved time: a 1000 ms beat gives exactly 100 frames, a 1000 ms run that stopped at
+    440 ms its frames up to 440 ms, and one that saved ``u`` only at t = 0 one frame. A
+    time ``u`` was not saved at has no frame. :func:`write_media` strides the frames to at
+    most :data:`MAX_FRAMES`."""
     return [
         float(t)
         for t in saved_times
-        if t < end - 1e-9 and abs(t / every_ms - round(t / every_ms)) < 1e-9
+        if t < t_end - 1e-9 and abs(t / every_ms - round(t / every_ms)) < 1e-9
     ]
 
 
@@ -708,15 +715,22 @@ def media_from_results(
     saved: Mapping[str, Mapping[float, np.ndarray]],
     frame: Any,
     command: Sequence[str],
+    *,
+    t_end: float,
 ) -> None:
     """What ``--media`` does: nothing, with a warning, without pyvista and imageio (checked
-    before any frame is built); otherwise the frames (:func:`media_frames`) and
-    :func:`write_media`."""
+    before any frame is built); otherwise the frames (:func:`media_frames`) at the
+    :func:`frame_times` up to the run's ``t_end`` (ms), and :func:`write_media`."""
     if not media_available():
         return
-    times = frame_times(sorted(saved.get("u", {})))
-    if not times or "v" not in ep_saved:
-        raise SystemExit("--media needs u and v saved at some time: the run saved none")
+    times = frame_times(sorted(saved.get("u", {})), t_end)
+    if not times:
+        raise SystemExit(
+            f"--media needs u saved at a multiple of {FRAME_EVERY_MS:g} ms before"
+            f" t_end = {t_end:g} ms: the run saved none",
+        )
+    if "v" not in ep_saved:
+        raise SystemExit("--media needs v saved at some time: the run saved none")
     ep_half, mech_half = media_frames(times, ep_funcs, ep_saved, functions["u"], saved["u"])
     write_media(media_dir, ep_half, mech_half, times, frame, folder, command)
 
@@ -854,6 +868,7 @@ def main(argv: list[str] | None = None) -> None:
             saved,
             frame,
             ["python3", "post.py", *(argv if argv is not None else sys.argv[1:])],
+            t_end=settings["t_end"],
         )
 
 
