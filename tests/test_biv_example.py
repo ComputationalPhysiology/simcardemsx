@@ -9,6 +9,7 @@ builders replaced by ones that fail if called.
 import hashlib
 import importlib
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -31,7 +32,7 @@ def _physics(*argv: str) -> dict:
 
 
 #: The options that define the physics; every other option must be in ``NOT_PHYSICS``.
-PHYSICS_OPTIONS = {"tref", "scheme", "dt_mech", "ep_mode"}
+PHYSICS_OPTIONS = {"tref", "scheme", "dt_mech", "ep_mode", "ep_refine"}
 
 
 def test_every_option_is_physics_or_not():
@@ -233,38 +234,6 @@ def test_eikonal_settings_are_physics():
     assert eikonal["foot"]
 
 
-def test_biv_eikonal_fibres_are_cell_averages():
-    """``cell_mean_vector`` gives each cell the mean of its quadrature values of a vector
-    field, which is what beat's eikonal reads at cell midpoints."""
-    from mpi4py import MPI
-
-    import basix.ufl
-    import dolfinx
-
-    mesh = dolfinx.mesh.create_box(
-        MPI.COMM_WORLD,
-        [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
-        [1, 1, 1],
-        dolfinx.mesh.CellType.tetrahedron,
-    )
-    degree = 2
-    element = basix.ufl.quadrature_element(mesh.basix_cell(), (3,), degree=degree)
-    space = dolfinx.fem.functionspace(mesh, element)
-    source = dolfinx.fem.Function(space)
-    rng = np.random.default_rng(0)
-    source.x.array[:] = rng.random(source.x.array.size)
-
-    mean = biv.cell_mean_vector(source, mesh, degree)
-
-    cells = mesh.topology.index_map(3).size_local
-    values = source.x.array.reshape(cells, -1, 3)
-    # Equal quadrature weights are not assumed: weight by the rule's own weights.
-    _, weights = basix.make_quadrature(mesh.basix_cell(), degree)
-    expected = (values * weights[None, :, None]).sum(axis=1) / weights.sum()
-    assert cells == 6
-    np.testing.assert_allclose(mean.x.array.reshape(cells, 3), expected, rtol=1e-12)
-
-
 def test_summarise_reports_activation_time():
     t = np.array([0.0, 2.0, 4.0])
     columns = {
@@ -292,3 +261,232 @@ def test_physics_records_the_ep_numerics():
     assert ep["cell_scheme"] == "rush_larsen_2"
     assert ep["splitting"] == "strang"
     assert "theta" not in ep
+
+
+def test_ep_refine_is_physics():
+    assert biv.parse_args([]).ep_refine == 2
+    assert physics_hash(_physics("--ep-refine", "1")) != physics_hash(_physics())
+    with pytest.raises(SystemExit):
+        biv.parse_args(["--ep-refine", "-1"])
+
+
+def test_physics_records_the_ep_mesh_and_calibration():
+    """The EP mesh's recipe, the calibration's and the steady state's are in the physics;
+    the conductivities are not, since they are the calibration's result."""
+    ep = biv.model_settings()["ep"]
+    assert ep["mesh"]["refine_option"] == "parent_cell_and_facet"
+    assert ep["mesh"]["fibres"]["space"] == "DG_0"
+    assert ep["mesh"]["layers"] == {"endo_size": 0.3, "epi_size": 0.3}
+    assert ep["calibration"]["targets_mm_per_ms"] == {"longitudinal": 0.6, "transverse": 0.3}
+    assert ep["calibration"]["start"] == "Niederer"
+    assert ep["calibration"]["rtol"] == 0.02
+    assert ep["steady_state"]["beats"] == 200
+    assert ep["steady_state"]["bcl_ms"] == 1000.0
+    assert ep["steady_state"]["dt_ms"] == 0.05
+    assert "conductivities_S_per_m" not in ep
+
+
+def test_refuses_without_ldrb_and_no_cache_before_building(
+    tmp_path,
+    no_build,
+    monkeypatch,
+):
+    """A first run at a refinement level with no cached EP mesh needs ldrb to build it;
+    without it the run ends with the install note, naming numba, before anything is built
+    or written (Review Focus 3)."""
+    monkeypatch.setattr(biv, "GEODIR", tmp_path / "geodir")
+    monkeypatch.setitem(sys.modules, "ldrb", None)  # import ldrb raises ImportError
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    with pytest.raises(SystemExit, match="numba"):
+        biv.main(["--t-end", "4", "--outdir", str(outdir)])
+    assert list(outdir.iterdir()) == []
+    assert not (tmp_path / "geodir").exists()
+
+
+def test_ep_backend_and_threads_are_not_physics():
+    """The compiled and the numpy step agree to round-off, at every thread count, so
+    neither option refuses a restart."""
+    args = biv.parse_args([])
+    assert (args.ep_backend, args.ep_threads) == ("c", 1)
+    assert physics_hash(_physics("--ep-backend", "numpy")) == physics_hash(_physics())
+    assert physics_hash(_physics("--ep-threads", "4")) == physics_hash(_physics())
+    with pytest.raises(SystemExit):
+        biv.parse_args(["--ep-threads", "0"])
+    with pytest.raises(SystemExit):
+        biv.parse_args(["--ep-backend", "numpy", "--ep-threads", "2"])
+
+
+def test_refuses_the_c_backend_without_a_compiler_before_building(
+    tmp_path,
+    no_build,
+    monkeypatch,
+):
+    """Without a C compiler the default compiled step ends the run with the reason,
+    naming ``--ep-backend numpy``, before anything is built or written (Review Focus 3);
+    with ``--ep-backend numpy`` the run gets past its refusals to the first builder."""
+    import beat.c_backend
+
+    def no_compiler(cc):
+        raise RuntimeError(f"The C compiler {cc!r} was not found.")
+
+    monkeypatch.setattr(beat.c_backend, "compiler_version", no_compiler)
+    # The EP mesh is cached or buildable, so only the compiler can refuse.
+    monkeypatch.setattr(biv, "GEODIR", tmp_path / "geodir")
+    monkeypatch.setattr(biv.ep_mesh, "ldrb_missing", lambda: None)
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    with pytest.raises(SystemExit, match="--ep-backend numpy"):
+        biv.main(["--t-end", "4", "--outdir", str(outdir)])
+    assert list(outdir.iterdir()) == []
+
+    with pytest.raises(AssertionError, match="built something"):
+        biv.main(["--t-end", "4", "--outdir", str(outdir), "--ep-backend", "numpy"])
+
+
+def _fake_ep_module():
+    """A stand-in EP module: two states, ToR-ORd's ``celltype`` and stimulus amplitude
+    as parameters, and two missing variables."""
+    state = {"v": 0, "cai": 1}
+    parameter = {"celltype": 0, "i_Stim_Amplitude": 1}
+
+    def init_values(defaults, index):
+        def init(**values):
+            out = np.array(defaults, dtype=float)
+            for name, value in values.items():
+                out[index[name]] = value
+            return out
+
+        return init
+
+    return types.SimpleNamespace(
+        state=state,
+        parameter=parameter,
+        missing={"Zs": 0, "Zw": 1},
+        init_state_values=init_values([-87.0, 1e-4], state),
+        init_parameter_values=init_values([0.0, -53.0], parameter),
+        state_index=state.__getitem__,
+    )
+
+
+def _cube_ep_mesh():
+    """A one-cube ``EPMesh``: cell type 0 at the nodes with x = 0 and 2 at those with
+    x = 1, on a P1 space built apart from any solver's, as the EP mesh cache reads it,
+    and the fibres along x."""
+    from mpi4py import MPI
+
+    import dolfinx
+
+    mesh = dolfinx.mesh.create_box(
+        MPI.COMM_WORLD,
+        [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
+        [1, 1, 1],
+        dolfinx.mesh.CellType.tetrahedron,
+    )
+    celltype = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("Lagrange", 1)))
+    celltype.interpolate(lambda x: np.where(x[0] < 0.5, 0.0, 2.0))
+    vector = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
+    f0, s0, n0 = (dolfinx.fem.Function(vector) for _ in range(3))
+    for i, f in enumerate((f0, s0, n0)):
+        f.x.array[i::3] = 1.0
+    no_tags = np.array([], dtype=np.int32)
+    return biv.ep_mesh.EPMesh(
+        mesh=mesh,
+        facet_tags=dolfinx.mesh.meshtags(mesh, 2, no_tags, no_tags),
+        cell_tags=dolfinx.mesh.meshtags(mesh, 3, no_tags, no_tags),
+        markers={},
+        f0=f0,
+        s0=s0,
+        n0=n0,
+        celltype=celltype,
+        metadata={},
+    )
+
+
+#: Each cell type's states in the tests of make_ep_solver, for _fake_ep_module.
+CUBE_STATES = {0: np.array([-88.0, 1e-4]), 2: np.array([-86.0, 2e-4])}
+
+
+def _cube_ep_solver(ep, module, **kwargs):
+    from beat.conductivities import default_conductivities
+
+    conductivities = {
+        name: float(value.to_base_units().magnitude)
+        for name, value in default_conductivities("Niederer").items()
+    }
+    return biv.make_ep_solver(
+        module,
+        ep,
+        conductivities,
+        biv.model_settings(),
+        "synchronous",
+        fun=lambda *args, **kwargs: None,
+        states=biv.node_columns(CUBE_STATES, ep.celltype.x.array),
+        parameters=biv.node_columns(
+            {t: module.init_parameter_values(celltype=t) for t in CUBE_STATES},
+            ep.celltype.x.array,
+        ),
+        **kwargs,
+    )
+
+
+def test_make_ep_solver_columns_follow_the_cell_type():
+    """Each EP node's column of the ODE solver's states and parameters is its own cell
+    type's, matched by the node's coordinates, although the cell types live on a P1 space
+    built apart from the solver's."""
+    module = _fake_ep_module()
+    solver = _cube_ep_solver(_cube_ep_mesh(), module)
+
+    ode = solver.ode
+    x = ode.v_ode.function_space.tabulate_dof_coordinates()
+    expected = np.where(x[:, 0] < 0.5, 0, 2)
+    assert set(expected) == {0, 2}
+    for point, t in enumerate(expected):
+        np.testing.assert_array_equal(ode.values[:, point], CUBE_STATES[t])
+        assert ode.parameters[module.parameter["celltype"], point] == t
+    assert ode.missing_variables.shape == (2, x.shape[0])
+    with pytest.raises(KeyError, match="1"):
+        biv.node_columns(CUBE_STATES, np.array([0.0, 1.0, 2.0]))
+
+
+def test_make_ep_solver_stimulates_from_each_start():
+    """With an activation, the PDE's stimulus is its stimulus from each start, on the
+    PDE's own clock, at EP's step and with chi; without one, it has none."""
+    import beat.stimulation
+    import ufl
+
+    ep = _cube_ep_mesh()
+    calls = []
+
+    class Activation:
+        def stimulus(self, time, dt, *, start, chi):
+            calls.append((time, dt, start, chi))
+            return beat.stimulation.Stimulus(expr=ufl.zero(), dZ=ufl.dx(domain=ep.mesh))
+
+    solver = _cube_ep_solver(ep, _fake_ep_module(), activation=Activation(), starts_ms=(0, 1000))
+
+    assert [start for _, _, start, _ in calls] == [0, 1000]
+    assert all(time is solver.pde.time for time, *_ in calls)
+    assert {dt for _, dt, _, _ in calls} == {biv.DT_EP}
+    assert {str(chi) for *_, chi in calls} == {"140.0 / millimeter"}
+    calls.clear()
+    _cube_ep_solver(ep, _fake_ep_module())
+    assert calls == []
+
+
+def test_mechanics_states_must_start_at_their_defaults():
+    """``GeneratedActivation`` starts from the mechanics half's defaults, so a steady
+    state whose mechanics states differ from them by more than 1e-8 is refused, naming
+    the state and the cell type."""
+    full = types.SimpleNamespace(state={"v": 0, "Zs": 1, "Zw": 2})
+    mechanics = types.SimpleNamespace(
+        state={"Zs": 0, "Zw": 1},
+        init_state_values=lambda: np.zeros(2),
+    )
+    biv.check_mechanics_at_rest({0: np.array([-88.0, 0.0, 5e-9])}, full, mechanics)
+    with pytest.raises(ValueError, match="mid.*Zw"):
+        biv.check_mechanics_at_rest(
+            {0: np.array([-88.0, 0.0, 0.0]), 2: np.array([-88.0, 0.0, 1e-6])},
+            full,
+            mechanics,
+        )
