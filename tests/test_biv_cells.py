@@ -4,6 +4,7 @@ model, and the cached conductivity calibration. A two-state FitzHugh-Nagumo modu
 stands in for the cell model, so nothing here compiles or paces a real one, apart from
 the slow test, which generates the composed model."""
 
+import hashlib
 import importlib
 import json
 import sys
@@ -91,7 +92,9 @@ def test_states_by_name_takes_shared_states():
 def test_calibrate_reads_its_cache(monkeypatch, tmp_path):
     path = tmp_path / "calibration.json"
     content = {"conductivities": {"g_il": 1.0}, "velocities_mm_per_ms": {}, "scales": {}, "h_mm": 2}
-    path.write_text(json.dumps(content))
+    inputs = cells.calibration_inputs({}, np.zeros(2), 2.0, 0.05, (0.6, 0.3))
+    fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    path.write_text(json.dumps({**content, "fingerprint": fingerprint, "inputs": inputs}))
 
     def boom(*a, **k):
         raise AssertionError("beat must not be called")
@@ -107,7 +110,53 @@ def test_calibrate_reads_its_cache(monkeypatch, tmp_path):
         targets_mm_per_ms=(0.6, 0.3),
         path=path,
     )
-    assert got == content
+    assert {k: got[k] for k in content} == content
+
+
+@pytest.mark.parametrize("stored", [{"fingerprint": "other"}, {}])
+def test_calibrate_recomputes_another_fingerprint(monkeypatch, tmp_path, stored):
+    path = tmp_path / "calibration.json"
+    path.write_text(json.dumps({"conductivities": {"g_il": 99.0}, **stored}))
+    q = SimpleNamespace(to_base_units=lambda: SimpleNamespace(magnitude=2.0))
+    calls = []
+
+    def fake(*a, **k):
+        calls.append(a)
+        return SimpleNamespace(
+            conductivities={"g_il": q},
+            velocities={"longitudinal": 0.6},
+            scales={"longitudinal": 1.0},
+        )
+
+    monkeypatch.setattr(cells, "calibrate_conductivities", fake)
+    args = (_fhn(), {}, np.zeros(2))
+    kw = dict(h_mm=2.0, dt_ms=0.05, targets_mm_per_ms=(0.6, 0.3), path=path)
+    got = cells.calibrate(*args, **kw)
+    assert len(calls) == 1
+    assert got["conductivities"] == {"g_il": 2.0}
+    assert json.loads(path.read_text())["fingerprint"] == got["fingerprint"]
+    cells.calibrate(*args, **kw)  # now the cache
+    assert len(calls) == 1
+    cells.calibrate(*args, **{**kw, "h_mm": 3.0})
+    assert len(calls) == 2
+
+
+def test_steady_states_start_from_fresh_defaults(monkeypatch, tmp_path):
+    seen = []
+
+    def mutating(**kw):
+        seen.append(np.array(kw["init_states"]))
+        kw["init_states"][:] = 42.0  # beat paces in place
+        return kw["init_states"].copy()
+
+    monkeypatch.setattr(cells.beat.single_cell, "get_steady_state", mutating)
+    model = _fhn()
+    out = cells.steady_states(model, {}, tmp_path, period_ms=1000.0, dt_ms=0.05, beats=1)
+    expected = model.init_state_values(**composed.initial_states(model))
+    assert len(seen) == 3
+    for s in seen:
+        np.testing.assert_array_equal(s, expected)
+    assert len({id(v) for v in out.values()}) == 3
 
 
 @pytest.mark.slow

@@ -14,7 +14,9 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import logging
 import sys
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
@@ -28,6 +30,8 @@ from beat.conductivities import default_conductivities
 
 from simcardemsx.ode_model import EP_SCHEME
 from simcardemsx.utils import load_module_from_path
+
+logger = logging.getLogger(__name__)
 
 # ``examples/`` on the path, as ``main.py`` has it
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -93,9 +97,12 @@ def steady_states(
     ``get_steady_state`` caches each cell type under ``cachedir/<name>`` by a hash of its
     inputs.
     """
-    init = model.init_state_values(**composed.initial_states(model))
     out: dict[int, np.ndarray] = {}
     for name, celltype in CELLTYPES.items():
+        # beat paces ``init_states`` in place, so each type gets a fresh copy of the
+        # defaults: the cache key (a hash that includes them) must not depend on what
+        # was cached before.
+        init = model.init_state_values(**composed.initial_states(model))
         out[celltype] = beat.single_cell.get_steady_state(
             fun=getattr(model, EP_SCHEME),
             init_states=init,
@@ -119,6 +126,18 @@ def states_by_name(full_states: np.ndarray, full_model, module) -> np.ndarray:
     return out
 
 
+def calibration_inputs(values, endo_states, h_mm, dt_ms, targets_mm_per_ms) -> dict:
+    """What :func:`calibrate`'s result depends on, as plain JSON values."""
+    return {
+        "values": {k: float(v) for k, v in values.items()},
+        "endo_states": [float(x) for x in np.asarray(endo_states).ravel()],
+        "h_mm": float(h_mm),
+        "dt_ms": float(dt_ms),
+        "targets_mm_per_ms": [float(x) for x in targets_mm_per_ms],
+        "start": "Niederer",
+    }
+
+
 def calibrate(
     model,
     values: Mapping[str, float],
@@ -135,11 +154,21 @@ def calibrate(
 
     Written to ``path`` and returned as ``{"conductivities", "velocities_mm_per_ms",
     "scales", "h_mm"}``, the conductivities as floats in SI base units. An existing
-    ``path`` is returned as it is: it is the cache, keyed by nothing but its existence.
+    ``path`` holds a ``fingerprint`` of the inputs (:func:`calibration_inputs`: the cell
+    values, the endocardial states, ``h_mm``, ``dt_ms``, the targets and the starting
+    conductivities), beside them under ``inputs``. A ``path`` with the same fingerprint is
+    the cache and is returned as it is; one with another fingerprint, or none, is
+    recomputed and overwritten, with a log line, and the wall time is logged.
     """
     path = Path(path)
+    inputs = calibration_inputs(values, endo_states, h_mm, dt_ms, targets_mm_per_ms)
+    fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     if path.is_file():
-        return json.loads(path.read_text())
+        stored = json.loads(path.read_text())
+        if stored.get("fingerprint") == fingerprint:
+            return stored
+        logger.info(f"{path} was calibrated from other inputs, calibrating again")
+    start = time.perf_counter()
     parameters = np.array(cell_parameters(model, values, CELLTYPES["endo"]))
     parameters[model.parameter["i_Stim_Amplitude"]] = 0.0
     result = calibrate_conductivities(
@@ -160,7 +189,10 @@ def calibrate(
         "velocities_mm_per_ms": {k: float(v) for k, v in result.velocities.items()},
         "scales": {k: float(v) for k, v in result.scales.items()},
         "h_mm": float(h_mm),
+        "fingerprint": fingerprint,
+        "inputs": inputs,
     }
+    logger.info(f"Calibrated the conductivities in {time.perf_counter() - start:.1f} s")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, indent=2) + "\n")
     return out
