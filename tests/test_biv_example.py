@@ -317,7 +317,7 @@ def test_summarise_reports_activation_time():
         "Ta_mean_kPa": np.array([0.0, 1.0, 5.0]),
         "newton_iterations": np.array([0.0, 3.0, 2.0]),
     }
-    reaction_eikonal = post.summarise(columns, None, ep="re-", t_a=np.array([0.0, 79.5, 12.0]))
+    reaction_eikonal = post.summarise(columns, None, ep="re-", t_a=np.array([5.0, 84.5, 17.0]))
     assert reaction_eikonal["ep"] == "re-"
     assert reaction_eikonal["total_activation_ms"] == 79.5
     synchronous = post.summarise(columns, None, ep="synchronous")
@@ -582,7 +582,7 @@ def _columns(p_lv, p_rv):
         "p_RV_mmHg": np.asarray(p_rv, dtype=float),
         "circuit_p_AR_PUL": np.full_like(t, 15.0),
         "conservation_drift": np.zeros_like(t),
-        "Ta_mean_kPa": np.array([0.25, 1.0, 5.0, 3.0, 2.0]),
+        "Ta_mean_kPa": np.array([0.0, 0.25, 5.0, 3.0, 2.0]),
         "newton_iterations": np.array([0.0, 3.0, 2.0, 4.0, 3.0]),
     }
 
@@ -645,3 +645,12 @@ def test_first_activation_interpolates_and_skips_what_never_crosses():
     assert got[2] == 0.0
     assert np.isinf(got[3])
     assert np.isinf(got[4])
+
+
+def test_summarise_without_a_finite_activation_time_or_a_step_omits_those_keys():
+    columns = _columns([10.0, 50.0, 90.0, 85.0, 40.0], [4.0, 6.0, 8.0, 6.0, 4.0])
+    summary = post.summarise(columns, None, t_a=np.array([np.inf, np.inf]))
+    assert "total_activation_ms" not in summary
+    assert "median_activation_ms" not in summary
+    one = {k: v[:1] for k, v in columns.items()}
+    assert "Ta_mean_rest_kPa" not in post.summarise(one, None)

@@ -110,7 +110,8 @@ def summarise(
     """The run's summary, from ``log.csv``'s ``columns``. ``ep`` is the run's ``--ep``.
     ``t_a`` are the first-beat activation times (ms, ``inf`` for a node that never
     activates; see :func:`first_activation_ms`): the finite ones give
-    ``total_activation_ms`` (their span) and ``median_activation_ms``. ``unloading`` and
+    ``total_activation_ms`` (their span) and ``median_activation_ms``, both omitted if none
+    is finite. ``unloading`` and
     ``ep_mesh`` are recorded as given. Per ventricle, ``outflow_margin_mmHg`` is the
     largest ``p - p_out``: negative if the outflow valve never opens."""
     t = columns["t_ms"]
@@ -118,8 +119,9 @@ def summarise(
     if t_a is not None:
         finite = np.asarray(t_a, dtype=float)
         finite = finite[np.isfinite(finite)]
-        summary["total_activation_ms"] = float(finite.max() - finite.min())
-        summary["median_activation_ms"] = float(np.median(finite))
+        if finite.size:
+            summary["total_activation_ms"] = float(finite.max() - finite.min())
+            summary["median_activation_ms"] = float(np.median(finite))
     for c, outflow in OUTFLOW.items():
         V, p = columns[f"V_{c}_mL"], columns[f"p_{c}_mmHg"]
         EDV, ESV = float(V.max()), float(V.min())
@@ -147,7 +149,10 @@ def summarise(
         "failed_at_ms": failed_at,
     }
     summary["peak_Ta_mean_kPa"] = float(columns["Ta_mean_kPa"].max())
-    summary["Ta_mean_rest_kPa"] = float(columns["Ta_mean_kPa"][0])
+    # Row 0 precedes the first post_solve, where the tension is still zero: the resting
+    # tension is the mean after the first accepted step. Omitted without one.
+    if columns["Ta_mean_kPa"].size > 1:
+        summary["Ta_mean_rest_kPa"] = float(columns["Ta_mean_kPa"][1])
     if unloading is not None:
         summary["unloading"] = dict(unloading)
     if ep_mesh is not None:
@@ -167,6 +172,7 @@ def first_activation_ms(
     rows: Sequence[np.ndarray],
     *,
     threshold: float = -30.0,
+    # Mirrors main.PERIOD (post cannot import main): change both together.
     before_ms: float = 1000.0,
 ) -> np.ndarray:
     """Each node's first upward crossing of ``threshold`` (mV) before ``before_ms``,

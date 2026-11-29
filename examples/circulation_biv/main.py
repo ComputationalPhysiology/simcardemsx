@@ -78,8 +78,9 @@ Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
   metadata with the calibrated conductivities and the velocities they give, and
   ``ep_step``, the backend and threads of this process's cell step. Per ventricle it
   also has ``outflow_margin_mmHg``, the largest ``p - p_out`` (negative if the valve
-  never opens), and ``Ta_mean_rest_kPa``, the mean ``Ta`` at t = 0. ``post.py`` adds
-  the activation span and median from the saved ``v``, and ``unloading``.
+  never opens), and ``Ta_mean_rest_kPa``, the mean ``Ta`` after the first step, before
+  the activation's tension rises. ``post.py`` adds the activation span and median from
+  the saved ``v``, and ``unloading``.
 - ``unloading.json`` (a fresh run only): the unloaded and end-diastolic volumes, the
   end-diastolic and inflated pressures, and ``reinflation_error_mm``, the largest
   distance between the unloaded mesh displaced by the inflation's ``u`` and the
