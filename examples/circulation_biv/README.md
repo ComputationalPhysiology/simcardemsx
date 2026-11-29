@@ -8,6 +8,79 @@ displacement, so blood goes round the loop and the total volume is conserved.
 It is pulse's `demo/time_dependent/monolithic_3d0d_biv.py`, with the prescribed
 tension replaced by simcardemsx's EP-driven activation.
 
+## Results
+
+![One beat: the potential on the EP mesh beside the displacement on the mechanics mesh](media/biv_clip.gif)
+
+The heart is cut along the long axis and the two halves are shown side by side, both seen
+along the cut's normal. The left half is the transmembrane potential on the fine EP mesh.
+The right half is the mechanics mesh, coloured by the size of the displacement from the
+unloaded state and turned half a revolution about the vertical axis. A sparse grey outline
+of the rest shape sits behind each half. A frame is drawn every 10 ms.
+
+One 1000 ms beat of the default run (`--ep durrer`, `--ep-refine 2`, `--tref 4`), computed
+locally on commit `fda2682` (a clean tree; `media/provenance.json` records it and the
+drawing's) with `--ep-threads 4`, not by CI. The command was
+
+```bash
+cd examples/circulation_biv
+python3 main.py --ep-threads 4 --outdir output/showcase
+python3 post.py --output-dir output/showcase --media --media-dir media
+```
+
+- It reached `t_end` and Newton converged at every one of the 500 steps (2 to 5
+  iterations, mean 2.3).
+- Durrer activation takes 54.8 ms to cover the EP mesh, with a median activation time of
+  25.4 ms (`post.py` measures both from the saved `v`).
+- LV: end-diastolic volume 111.5 mL, end-systolic 44.3 mL, a volume range of 67.2 mL
+  (60 % of the end-diastolic volume), peak pressure 108.7 mmHg at 172 ms. The aortic
+  valve is open from 64 to 212 ms and 65.4 mL is ejected. The largest `p_LV - p_AR_SYS`
+  is 5.7 mmHg.
+- RV: 87.0 mL, 36.3 mL, a range of 50.7 mL (58 %), peak 24.6 mmHg at 94 ms. The pulmonary
+  valve is open from 60 to 202 ms and 44.4 mL is ejected. The largest margin is 5.2 mmHg.
+- The total blood volume is conserved to a relative drift of at most 3.6e-12.
+- The mean active tension peaks at 109 kPa and is 0.06 kPa at rest.
+- EP mesh: 28 629 nodes and 139 904 cells, with a mean edge length of 2.32 mm, against
+  the mechanics mesh's 709 nodes. The calibrated conductivities (`summary.json`'s
+  `ep_mesh`) give a plane wave 0.601 mm/ms along the fibres and 0.301 across, against
+  targets of 0.6 and 0.3.
+- The run took 1266 s on one process with four threads in the cell step: 128 s of set-up,
+  282 s in the cell models, 141 s in the monodomain PDE and 548 s in the mechanics
+  (`timings.json`).
+
+![Pressure-volume loops, pressures, volumes and tension](media/biv_pv_loops.png)
+
+![Pseudo-ECG](media/biv_ecg.png)
+
+![What crosses between EP and mechanics](media/biv_transfer.png)
+
+![The unloaded and end-diastolic surfaces](media/biv_unloading.png)
+
+The prestress is not exact. The unloaded volumes are 71.4 mL (LV) and 59.5 mL (RV). The
+end-diastolic volumes are 108.9 and 75.0 mL, at the end-diastolic pressures of the
+circuit, 17.07 and 4.43 mmHg. Inflating the unloaded mesh back to those volumes takes
+13.89 and 4.08 mmHg, and the inflated surface is up to 4.72 mm from the end-diastolic one
+(`unloading` in `post/summary.json`, and the last figure). The run starts from the
+inflated state, and the figure shows the difference.
+
+### The choice of `Tref`
+
+Under Durrer activation the default `--tref` was swept again, since the activation is
+sequential and no longer synchronous. Four runs of 500 ms were made on commit `fa23b9b`
+with the defaults, and the default is the smallest for which both ventricles' valves open
+with a margin (`outflow_margin_mmHg`, the largest `p - p_out`) of at least 5 mmHg. The runs
+ran at the same time, so their wall times are inflated by contention and left out.
+
+| `--tref` | LV margin (mmHg) | RV margin (mmHg) | LV peak (mmHg) | RV peak (mmHg) |
+| --- | --- | --- | --- | --- |
+| 3 | 4.999 | 4.756 | 105.5 | 24.1 |
+| **4** | **5.663** | **5.183** | **108.7** | **24.6** |
+| 5 | 6.137 | 5.482 | 110.6 | 24.9 |
+| 6 | 6.497 | 5.707 | 111.8 | 25.1 |
+
+Both ventricles eject under all four. 3 is physcardems' eLife scale, and misses the
+5 mmHg margin by a hair.
+
 ## The set-up
 
 1. **Geometry**: the mean shape of the UK Biobank atlas at end diastole, clipped at the
@@ -16,21 +89,71 @@ tension replaced by simcardemsx's EP-driven activation.
    volumes, which gives the end-diastolic pressures.
 3. **Unloading**: the mesh is prestressed to those pressures to recover its unloaded
    reference, then inflated back to the end-diastolic volumes.
-4. **The coupled run**: beat's monodomain on P1 with the EP half of the zeta split
-   (the cell model's own stimulus fires everywhere at t = 0), `GeneratedActivation`
-   for the contraction, and a `pulse.DynamicProblem` whose cavities are coupled to the
-   circuit. `CirculationClock` keeps the circuit's clock, in seconds, in step with the
-   controller's, in milliseconds. Mechanics steps are 2 ms and EP steps 0.05 ms, at a
-   heart rate of 1 Hz.
+4. **EP mesh**: the unloaded mechanics mesh refined `--ep-refine` times (default 2). The
+   two meshes are nested, so the transfer between them is exact. It carries LDRB fibres
+   (one unit vector per cell) and ToR-ORd's endo, mid and epi layers, and is cached in
+   `meshes/ukb_mean_ed_clipped/ep_r<n>/`. `--ep-refine 0` runs EP on the mechanics mesh.
+5. **Cells**: ToR-ORd + Land, composed from odezoo and split at the zeta states, as the
+   slab's default (`examples/odefiles/composed.py`). Every node starts from the steady
+   state of its cell type, paced for 200 beats at 1000 ms with the unsplit model (cached
+   under `meshes/ukb_mean_ed_clipped/cache/`).
+6. **Conductivities**: calibrated on a slab of the EP mesh's mean edge length so that a
+   plane wave travels at 0.6 mm/ms along the fibres and 0.3 across, to 2 %. The inputs
+   and the result are in `ep_r<n>/calibration.json`.
+7. **Activation**: Durrer's endocardial sequence (beat's `EndocardialActivation`, with its
+   root sites, an endocardial velocity of 2 mm/ms and a height of 0.85), stimulating the
+   monodomain PDE once per beat. The anterior direction of beat's heart frame points at
+   the centroid of the pulmonary valve (`PV_ED.stl`). `--ep synchronous`, `re+` and `re-`
+   are the alternatives, below.
+8. **The coupled run**: beat's monodomain on the EP mesh, `GeneratedActivation` for the
+   contraction on the mechanics mesh, and a `pulse.DynamicProblem` whose cavities are
+   coupled to the circuit. `CirculationClock` keeps the circuit's clock, in seconds, in
+   step with the controller's, in milliseconds. Mechanics steps are 2 ms and EP steps
+   0.05 ms, at a heart rate of 1 Hz.
+
+**The compiled EP step.** The cell step takes most of EP's time on 28 629 nodes, so by
+default it is beat's compiled C (`--ep-backend c`, `ode_model.compile_ep_scheme`), with
+`--ep-threads` OpenMP threads. Over 4 ms of EP cell steps at `--ep-refine 2`, the numpy
+step took 13.2 s, the C step 3.77 s and the C step with four threads 1.05 s. The two
+agree to round-off (1.7e-13 relative over a 400 ms action potential), and the points are
+independent, so the result is bit-identical for every thread count. Neither option is
+physics: a restart may change either. One that changes the backend agrees with the
+uninterrupted run at round-off, not bit for bit. The steady states and the calibration
+stay on numpy, since the first is compiled by numba and the second's slab has about 200
+nodes.
+
+**The consistent mass.** The monodomain model keeps beat's consistent mass matrix. The
+PDE is about 3 % of EP's time (5 against 167 ms per step in a probe), so lumping it would
+gain little, and it would move the calibrated velocities, which are measured under the
+consistent mass. The price is that `v` undershoots ahead of the wave front. In this run
+the lowest `v` over the EP nodes, over the first 100 ms, is -118.9 mV at 54 ms at a node
+that has not yet fired, against a resting potential of -89.9 mV: 29 mV below rest.
+
+**What is checked.** `post.py` draws what crosses (`biv_transfer.png`: `S` on the EP mesh
+beside what the backend received, and the stretch EP holds beside the mechanics'), and
+`log.csv` holds each crossing's volume mean on both meshes. The unloading is checked
+by the re-inflation error above (`biv_unloading.png`).
+
+**Known inconsistencies.** EP's fibres are LDRB on the EP mesh. The mechanics' are LDRB on
+the end-diastolic mesh, pushed forward by the unloading displacement, so they differ
+slightly. The pseudo-ECG is on an arbitrary scale (`beat.ECGRecovery` with `M = sigma /
+chi` gives a potential divided by about `chi * C_m`), and its electrodes are schematic and
+torso-free: they are placed in beat's heart frame, the precordial leads on an arc 10 to
+12 cm from the long axis and the limb leads 40 cm away (`ELECTRODES` in `post.py`), in an
+infinite homogeneous medium, with no motion. They move no result.
 
 ## Running
 
 Generating the mesh needs `ukb-atlas`, `fenicsx-ldrb` and pyvista, which come with the
-`demo` extra.
+`demo` extra, and building the EP mesh needs `fenicsx-ldrb`. ldrb needs numba 0.68 or
+later, which accepts numpy 2.5; an older numba makes the install downgrade numpy. The
+first run also fetches the cell models from odezoo, so it needs network access and
+beat 0.16 or later. A run from the caches needs none of these.
 
 ```bash
 cd examples/circulation_biv
 python3 main.py                      # one beat, 1000 ms
+python3 main.py --ep-threads 4       # the same, with four threads in the cell step
 python3 main.py --t-end 20           # a quick check
 python3 post.py --output-dir output
 ```
@@ -38,39 +161,46 @@ python3 post.py --output-dir output
 | Option | Meaning |
 | --- | --- |
 | `--t-end` | End time, in ms (default 1000) |
-| `--tref` | Scale on Land's reference tension of 120 kPa (default 3) |
+| `--tref` | Scale on Land's reference tension of 120 kPa (default 4) |
 | `--scheme`, `--dt-mech` | Coupling scheme and mechanics time step |
-| `--ep` | `synchronous` (default), `re+` or `re-`: see below. Physics |
+| `--ep` | `durrer` (default), `synchronous`, `re+` or `re-`: see below. Physics |
+| `--ep-refine` | How many times the unloaded mechanics mesh is refined into EP's (default 2). Physics |
+| `--ep-backend`, `--ep-threads` | The EP cell step: `c` (default) or `numpy`, and the OpenMP threads of the C step. Not physics |
 | `--outdir` | Where the results go (default `output/`) |
 | `--save-every`, `--save-every-ep`, `--checkpoint-every`, `--restart`, `--overwrite` | As for the [slab](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/slab) |
 
 The mesh, the circulation's operating point and the prestress are cached in
-`meshes/ukb_mean_ed_clipped/`. Delete that folder after changing the mesh resolution
-or the heart rate.
+`meshes/ukb_mean_ed_clipped/`, and each EP mesh with its calibration in `ep_r<n>/` there.
+Delete that folder after changing the mesh resolution or the heart rate, and `ep_r<n>/`
+after changing the cell model or the calibration's targets.
 
-## Reaction-eikonal EP
+## The other activations
 
-`--ep re+` and `--ep re-` replace the synchronous firing by reaction-eikonal EP (beat's
-`FootCurrentODESolver`). An eikonal solve gives each point's activation time from the
-whole LV and RV endocardium at t = 0, as in Petras et al. (2023), and the cells are
-driven by a foot current at that time, again every beat (`period`, the beat's 1000 ms).
-`re+` keeps the monodomain PDE and `re-` drops it. The conduction velocities along the
-fibre, sheet and normal directions are CV_F, 2 CV_F / 3 and CV_F / 3, with CV_F tuned once
-so that total activation takes about 80 ms (`CV_F` in `main.py` records how). The eikonal
-is solved on the unloaded geometry, with the fibres averaged onto cell values, since
-beat reads them at cell midpoints. `summary.json` has `ep` and, for `re+` and `re-`,
-`total_activation_ms`.
+`--ep synchronous` fires ToR-ORd's own stimulus at every point at t = 0, once per beat.
+
+`--ep re+` and `--ep re-` replace the stimulus by reaction-eikonal EP (beat's
+`FootCurrentODESolver`). An eikonal solve on the EP mesh gives each point's activation
+time from the whole LV and RV endocardium at t = 0, as in Petras et al. (2023), along the
+EP mesh's own fibres, and the cells are driven by a foot current at that time, again every
+beat (`period`, the beat's 1000 ms). `re+` keeps the monodomain PDE and `re-` drops it.
+The conduction velocities along the fibre, sheet and normal directions are CV_F, 2 CV_F / 3
+and CV_F / 3. CV_F was tuned on the mechanics mesh before the EP mesh existed (`CV_F` in
+`main.py` records how), so read the activation span these modes give from `summary.json`,
+not from the tuning.
 
 The choice, the velocities, the sources and the foot are in the physics hash, so a
-restart must use the same `--ep`.
-A checkpoint written before `--ep` existed cannot be restarted after it: the physics hash
-gained `ep_mode` and the eikonal settings for every mode, the default `synchronous` too,
-so such a run must start afresh. Cell conductivities and the PDE are unused by `re-`.
+restart must use the same `--ep`. Every checkpoint written before the EP mesh, the
+composed cell model and the Durrer activation existed is refused: the physics hash
+changed. Cell conductivities and the PDE are unused by `re-`.
 
 ## Output
 
 Besides the files every application writes (`results.h5`, `log.csv`, checkpoints,
 `run.json`), it writes `pv_loops.png`, with the pressure-volume loops and the
 pressures, volumes and tension over time, and `summary.json`, which has each
-ventricle's volume range, the intervals in which its outflow valve is open and the
-volume ejected in each, and the drift in total blood volume.
+ventricle's volume range, the intervals in which its outflow valve is open, the volume
+ejected in each and the margin by which the valve opened (`outflow_margin_mmHg`), the
+drift in total blood volume, the EP mesh and its calibration, and `unloading.json`'s
+numbers. `post.py` adds the activation span and median, the pseudo-ECG, the EP fields and
+the two figures. `post.py --media --media-dir media` writes the images above and
+`provenance.json`.

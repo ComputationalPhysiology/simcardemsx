@@ -646,3 +646,6 @@ clims
 imread
 vtkmodules
 colours
+numba
+numpy
+precordial

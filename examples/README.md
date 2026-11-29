@@ -38,7 +38,7 @@ finished run. Run each from its own directory.
 | [`slab/`](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/slab) | EP and mechanics on a slab: ToR-ORd + Land composed from odezoo models and run with any of three splits (`--split`), any scheme or crossbridge model; `compare_splits.py` runs all three splits and `--media` makes the GIFs and figures shown in its README |
 | [`rodero_05/`](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/rodero_05) | A Rodero-cohort biventricular heart driven through the five phases of the cardiac cycle |
 | [`scheme_comparison/`](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/scheme_comparison) | Batch runs and a report comparing the three coupling schemes (`report.py --media` writes the committed figures) |
-| [`circulation_biv/`](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/circulation_biv) | A biventricular heart beating in a closed-loop circulation (Regazzoni et al.) |
+| [`circulation_biv/`](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/circulation_biv) | A biventricular heart beating in a closed-loop circulation (Regazzoni et al.), with EP on a refined nested mesh (calibrated conductivities, Durrer activation, compiled cell step) and a pseudo-ECG, transfer and unloading figures and a clipped GIF |
 
 The slab's defaults are the composed zeta split, `--dt-mech 1` and `--t-end 400` (one beat).
 Its first run fetches the two cell models from odezoo, which needs network access and the
@@ -46,9 +46,10 @@ Its first run fetches the two cell models from odezoo, which needs network acces
 (`post.py --media`, `compare_splits.py --media`) need pyvista and imageio and render off
 screen.
 
-`--ep` selects the electrophysiology in the first three: `monodomain` (slab), `synchronous`
-(BiV) or `lat-stimulus` (rodero_05) by default, or beat's reaction-eikonal EP with
-(`re+`) or without (`re-`) the monodomain PDE. It is physics, so a restart must use the
+`--ep` selects the electrophysiology in the first three. The defaults are `monodomain` (slab),
+`durrer` (BiV) and `re+` (rodero_05). The BiV also has `synchronous`, rodero_05 `lat-stimulus`,
+and all three have beat's reaction-eikonal EP with (`re+`) or without (`re-`) the
+monodomain PDE. It is physics, so a restart must use the
 same one. See each application's README.
 
 ## Shared files

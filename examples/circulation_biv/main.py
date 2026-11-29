@@ -22,18 +22,21 @@ The set-up follows the demo:
 5. the coupled problem starts from there, with the circuit state of step 2.
 
 EP runs on a mesh of its own (``ep_mesh.py``): the unloaded mechanics mesh refined
-``--ep-refine`` times (default 2: about 28.6k nodes and 2.2 mm, against the mechanics'
+``--ep-refine`` times (default 2: about 28.6k nodes and 2.3 mm, against the mechanics'
 709 nodes), so the two are nested, with LDRB fibres on DG0 and ToR-ORd's endo, mid and epi
 layers. Each node runs its layer's cell type, from that type's steady state, and the
 conductivities are calibrated on the EP mesh's size so that a plane wave travels at
-0.6 mm/ms along the fibres and 0.3 across (``cells.py``). EP is on P1, activated by
-ToR-ORd's own cellular stimulus (every point fires at ``t = 0``, period 1000 ms, the
-circuit's beat) or by reaction-eikonal EP (``--ep re+``, ``re-``). Mechanics steps are
-2 ms, EP steps 0.05 ms. The cell step is beat's compiled C (``--ep-backend c``, the
-default, with ``--ep-threads`` OpenMP threads), or the generated numpy
-(``--ep-backend numpy``). The two agree to round-off and the points are independent, so
-neither option is physics: a restart may change either, and one that changes the backend
-agrees with the uninterrupted run at round-off, not bit for bit.
+0.6 mm/ms along the fibres and 0.3 across (``cells.py``). The monodomain model keeps
+beat's consistent mass. EP is on P1 and by default (``--ep durrer``) activated by
+Durrer's endocardial sequence (beat's ``EndocardialActivation``, its anterior direction
+towards the pulmonary valve's centroid, :func:`pv_point`), which stimulates the PDE once
+per beat (1000 ms, the circuit's). The alternatives are ToR-ORd's own cellular stimulus
+(``--ep synchronous``: every point fires at ``t = 0``) and reaction-eikonal EP
+(``--ep re+``, ``re-``). Mechanics steps are 2 ms, EP steps 0.05 ms. The cell step is
+beat's compiled C (``--ep-backend c``, the default, with ``--ep-threads`` OpenMP threads),
+or the generated numpy (``--ep-backend numpy``). The two agree to round-off and the points
+are independent, so neither option is physics: a restart may change either, and one that
+changes the backend agrees with the uninterrupted run at round-off, not bit for bit.
 
 The cell model is ToR-ORd + Land composed from odezoo and split in two at
 the zeta states (``examples/odefiles/composed.py``, as the slab's default). Land's
@@ -41,6 +44,11 @@ calibration is :data:`odefiles.composed.LAND_CALIBRATION` with ``Tref`` multipli
 ``--tref``, by default 4 (:data:`TREF_SCALE`, which records the sweep that chose it). At
 ``--tref 1`` the LV's isovolumic peak stays about 2 mmHg below aortic pressure and it does
 not eject in the first beat; the RV does (measured with the earlier hand-made model).
+The default of 4 is the smallest of 3 to 6 under which both ventricles' valves open with
+a margin of 5 mmHg under Durrer activation (the README's table).
+
+The first run needs ``fenicsx-ldrb`` (numba 0.68 or later), odezoo and beat 0.16 or later.
+The README shows the committed media, drawn by ``post.py --media`` from one run.
 
 Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.results`):
 
