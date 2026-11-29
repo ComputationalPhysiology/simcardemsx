@@ -282,21 +282,31 @@ def write_gif(
     images: Sequence[np.ndarray],
     fps: int,
     colours: int = GIF_COLOURS,
+    keep: Sequence[Sequence[int]] = (),
 ) -> None:
     """Write ``images`` (RGB arrays ``(height, width, 3)`` of ``uint8``) to ``path`` as a GIF
-    that loops, at ``fps`` frames per second, every frame in one palette of ``colours``
-    entries, the median cut of all the frames together, without dithering."""
+    that loops, at ``fps`` frames per second, every frame in one palette of at most
+    ``colours`` entries, without dithering. Each colour of ``keep`` (RGB, 0 to 255) has an
+    entry of its own, exactly: the background, say, which the median cut would otherwise
+    average with the light greys beside it (on a 1000 ms beat it turned 238 grey). The
+    other entries are the median cut of all the frames together."""
     from PIL import Image
 
     frames = [Image.fromarray(np.ascontiguousarray(np.asarray(im)[..., :3])) for im in images]
     if not frames:
         raise ValueError("a GIF needs at least one frame")
+    kept = [int(c) for rgb in keep for c in rgb]
+    if len(kept) != 3 * len(keep) or len(keep) >= colours:
+        raise ValueError(f"keep {list(keep)}: RGB triples, fewer than the {colours} colours")
     together = Image.fromarray(np.concatenate([np.asarray(f) for f in frames], axis=0))
-    palette = together.quantize(
-        colors=colours,
+    cut = together.quantize(
+        colors=colours - len(keep),
         method=Image.Quantize.MEDIANCUT,
         dither=Image.Dither.NONE,
     )
+    entries = list(cut.getpalette() or [])[: 3 * (colours - len(keep))]
+    palette = Image.new("P", (1, 1))
+    palette.putpalette(entries + kept)
     quantized = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
     path.parent.mkdir(parents=True, exist_ok=True)
     quantized[0].save(
@@ -338,7 +348,7 @@ def clip_gif(
     colour bars stand at the window's edges (:data:`BAR_X`), and the camera
     (:func:`frame_scene`) frames every point of every frame in the box between them
     (:data:`SCENE_HALF`), so neither bar covers the heart. The frames are written by
-    :func:`write_gif`, in one palette.
+    :func:`write_gif`, in one palette with the background's colour exact.
     """
     if size[0] > 640:
         raise ValueError(f"a GIF is at most 640 px wide, not {size[0]}")
@@ -398,6 +408,7 @@ def clip_gif(
         border=False,
         theme=pyvista.themes.DocumentTheme(),
     )
+    background = plotter.background_color.int_rgb
     try:
         for k, (surface, dofs, rest, name, values, us, turned, outline) in enumerate(halves):
             surface[name] = np.zeros(len(dofs))
@@ -459,6 +470,6 @@ def clip_gif(
     finally:
         plotter.close()
         del plotter
-    write_gif(path, images, fps)
+    write_gif(path, images, fps, keep=[background])
     if path.stat().st_size > GIF_BYTES:
         warnings.warn(f"{path} is {path.stat().st_size} bytes, over 2 MB", stacklevel=2)

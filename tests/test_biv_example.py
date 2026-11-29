@@ -930,7 +930,9 @@ def test_clip_gif_refuses_a_wide_window(tmp_path):
 
 def test_write_gif_shares_one_palette_of_at_most_the_colours(tmp_path):
     """The GIF's frames together hold at most ``colours`` colours (one palette), keep their
-    number, order and size, and a colour every frame shows, as a colour bar's, is kept."""
+    number, order and size, a colour every frame shows, as a colour bar's, is kept, and a
+    colour of ``keep`` is kept exactly, though too few pixels show it for the median cut
+    to give it an entry (as the background's, which the cut averaged with greys)."""
     pytest.importorskip("pyvista")
     pytest.importorskip("PIL")
     from PIL import Image
@@ -943,9 +945,10 @@ def test_write_gif_shares_one_palette_of_at_most_the_colours(tmp_path):
         image = (rng.random((20, 30, 3)) * 255).astype(np.uint8)
         image[:, :4] = bar
         image[:, -4:] = (80 * k, 0, 0)  # tells the frames apart
+        image[0, 10:12] = (0, 0, 255)  # without keep, mapped to (56, 48, 137)
         images.append(image)
     path = tmp_path / "x.gif"
-    views.write_gif(path, images, fps=8, colours=16)
+    views.write_gif(path, images, fps=8, colours=16, keep=[(0, 0, 255)])
     with Image.open(path) as gif:
         assert gif.n_frames == 3 and gif.size == (30, 20)
         frames = []
@@ -956,10 +959,13 @@ def test_write_gif_shares_one_palette_of_at_most_the_colours(tmp_path):
     assert len(colours) <= 16
     for frame in frames:
         assert (np.abs(frame[:, :4] - bar) <= 2).all()
+        assert (frame[0, 10:12] == (0, 0, 255)).all()
     reds = [frame[:, -4:, 0].mean() for frame in frames]
     assert reds[0] < reds[1] < reds[2]
     with pytest.raises(ValueError, match="frame"):
         views.write_gif(tmp_path / "y.gif", [], fps=8)
+    with pytest.raises(ValueError, match="keep"):
+        views.write_gif(tmp_path / "y.gif", images, fps=8, colours=2, keep=[(0, 0, 0), (1, 1, 1)])
 
 
 def test_clip_gif_keeps_the_heart_clear_of_the_colour_bars(tmp_path):
