@@ -35,7 +35,9 @@ dependencies = [
     # 0.14.0 makes Strang splitting the default; simcardemsx passes splitting="strang" explicitly.
     # 0.15.0 adds Source(t0=<P1 Function>) and EndocardialActivation.volume_activation_times,
     # which rodero_05's Durrer activation uses.
-    "fenicsx-beat>=0.15.0",
+    # 0.16.0 is the first release whose C backend compiles a split model's missing variables,
+    # which compile_ep_scheme uses.
+    "fenicsx-beat>=0.16.0",
     # crossbridge backs the Ca_i-split activation backend and is imported at
     # package import time via simcardemsx.backends. 0.3.3 is the first release whose
     # RDQ20MF can take a step longer than its 25 us RU step (gate X2), and 0.3.4 the

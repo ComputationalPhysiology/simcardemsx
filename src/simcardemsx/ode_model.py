@@ -9,11 +9,14 @@ import importlib.metadata
 import json
 from pathlib import Path
 from types import ModuleType
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import gotranx
 
 from .utils import load_module_from_path
+
+if TYPE_CHECKING:
+    import beat.c_backend
 
 
 class ODEModulePaths(NamedTuple):
@@ -43,6 +46,11 @@ EP_SCHEME = "rush_larsen_2"
 #: Written into ``output_dir`` after both modules, so it only ever describes a complete
 #: generation.
 STAMP_FILE = "generated_from.json"
+
+#: The C source of the EP step and its stamp (:func:`compile_ep_scheme`), written in that
+#: order.
+C_SOURCE_FILE = "ep_model.c"
+C_STAMP_FILE = "ep_model_c.json"
 
 
 def _stamp(odefile: Path) -> dict[str, str]:
@@ -149,3 +157,81 @@ def load_ode_modules(odefile: Path, output_dir: Path, *, force: bool = False) ->
         ep=load_module_from_path("ep_model", paths.ep),
         mechanics=load_module_from_path("mechanics_model", paths.mechanics),
     )
+
+
+def compile_ep_scheme(
+    odefile: Path,
+    output_dir: Path,
+    ep_module: ModuleType,
+    *,
+    threads: int = 1,
+) -> "beat.c_backend.CScheme":
+    """Compile the EP half's :data:`EP_SCHEME` step with beat's C backend.
+
+    The result is a drop-in ``fun`` for `beat.odesolver.DolfinODESolver`, in place of
+    ``getattr(ep_module, EP_SCHEME)``. The C source is
+    `beat.c_backend.generate_c_code` of the same EP remainder ``generate_ode_code``
+    compiles (the ``.ode`` file minus its ``"mechanics"`` component), cached as
+    ``output_dir/ep_model.c`` beside ``ep_model_c.json``, written after it: :func:`_stamp`
+    plus beat's version, since the generator is beat's. A matching stamp reuses the
+    source without loading the ``.ode`` file. beat caches the compiled library itself,
+    under ``output_dir/c_backend``.
+
+    beat and the transfer plan index the arrays in ``ep_module``'s order, so every state,
+    parameter and missing variable of the module must have the same index in the library,
+    or ``RuntimeError`` names the first that differs. ``threads > 1`` runs the point loop
+    with OpenMP (``RuntimeError`` without it); the points are independent, so the result
+    does not depend on it.
+    """
+    import beat
+    import beat.c_backend
+
+    if threads < 1:
+        raise ValueError(f"threads must be at least 1, got {threads}")
+    if threads > 1 and not beat.c_backend.openmp_available():
+        raise RuntimeError(f"threads={threads} needs OpenMP, which the C compiler lacks")
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    source_file = output_dir / C_SOURCE_FILE
+    stamp_file = output_dir / C_STAMP_FILE
+    stamp = {**_stamp(odefile), "beat": beat.__version__}
+    try:
+        stored = json.loads(stamp_file.read_text())
+    except (OSError, ValueError):
+        stored = None
+    if source_file.is_file() and stored == stamp:
+        source = source_file.read_text()
+    else:
+        stamp_file.unlink(missing_ok=True)
+        ode = gotranx.load_ode(odefile)
+        ep_ode = ode - ode.get_component("mechanics")
+        source = beat.c_backend.generate_c_code(ep_ode, EP_SCHEME)
+        source_file.write_text(source)
+        stamp_file.write_text(json.dumps(stamp, indent=2) + "\n")
+
+    missing = getattr(ep_module, "missing", {})
+    scheme = beat.c_backend.compile_scheme(
+        source,
+        EP_SCHEME,
+        num_states=len(ep_module.state),
+        num_parameters=len(ep_module.parameter),
+        num_missing_variables=len(missing),
+        cache_dir=output_dir / "c_backend",
+        openmp=threads > 1,
+        num_threads=threads if threads > 1 else None,
+    )
+    for kind, names, index_of in (
+        ("state", ep_module.state, scheme.state_index),
+        ("parameter", ep_module.parameter, scheme.parameter_index),
+        ("missing variable", missing, scheme.missing_index if missing else None),
+    ):
+        if index_of is None:
+            continue
+        for name, index in names.items():
+            if index_of(name) != index:
+                raise RuntimeError(
+                    f"The compiled EP step indexes the {kind} {name!r} at {index_of(name)}, "
+                    f"the numpy module at {index}; the C source does not match the module.",
+                )
+    return scheme
