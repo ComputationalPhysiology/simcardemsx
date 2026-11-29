@@ -592,8 +592,14 @@ def _views():
 
 
 def frame_times(saved_times: Sequence[float], every_ms: float = FRAME_EVERY_MS) -> list[float]:
-    """The times of ``saved_times`` that are whole multiples of ``every_ms``."""
-    return [float(t) for t in saved_times if abs(t / every_ms - round(t / every_ms)) < 1e-9]
+    """The times of ``saved_times`` that are whole multiples of ``every_ms``, before the
+    last saved one (the run's end): a 1000 ms beat gives exactly 100 frames."""
+    end = max(saved_times, default=0.0)
+    return [
+        float(t)
+        for t in saved_times
+        if t < end - 1e-9 and abs(t / every_ms - round(t / every_ms)) < 1e-9
+    ]
 
 
 def last_at_or_before(times: Sequence[float], t: float) -> float:
@@ -691,6 +697,28 @@ def write_media(
         if source.exists():
             shutil.copyfile(source, media_dir / f"biv_{name}.png")
     write_media_provenance(media_dir, {"circulation_biv": output_dir}, command, drawn=drawn)
+
+
+def media_from_results(
+    media_dir: Path,
+    folder: Path,
+    ep_funcs: Mapping[str, dolfinx.fem.Function],
+    ep_saved: Mapping[str, Mapping[float, np.ndarray]],
+    functions: Mapping[str, dolfinx.fem.Function],
+    saved: Mapping[str, Mapping[float, np.ndarray]],
+    frame: Any,
+    command: Sequence[str],
+) -> None:
+    """What ``--media`` does: nothing, with a warning, without pyvista and imageio (checked
+    before any frame is built); otherwise the frames (:func:`media_frames`) and
+    :func:`write_media`."""
+    if not media_available():
+        return
+    times = frame_times(sorted(saved.get("u", {})))
+    if not times or "v" not in ep_saved:
+        raise SystemExit("--media needs u and v saved at some time: the run saved none")
+    ep_half, mech_half = media_frames(times, ep_funcs, ep_saved, functions["u"], saved["u"])
+    write_media(media_dir, ep_half, mech_half, times, frame, folder, command)
 
 
 def read_log(path: Path) -> list[dict[str, float]]:
@@ -817,17 +845,14 @@ def main(argv: list[str] | None = None) -> None:
         else:
             warnings.warn("transfer.png skipped: no node activated", stacklevel=1)
     if args.media:
-        times = frame_times(sorted(saved.get("u", {})))
-        if not times or "v" not in ep_saved:
-            raise SystemExit("--media needs u and v saved at some time: the run saved none")
-        ep_half, mech_half = media_frames(times, ep_funcs, ep_saved, functions["u"], saved["u"])
-        write_media(
+        media_from_results(
             folder / "media" if args.media_dir is None else args.media_dir,
-            ep_half,
-            mech_half,
-            times,
-            frame,
             folder,
+            ep_funcs,
+            ep_saved,
+            functions,
+            saved,
+            frame,
             ["python3", "post.py", *(argv if argv is not None else sys.argv[1:])],
         )
 

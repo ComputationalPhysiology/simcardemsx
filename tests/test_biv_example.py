@@ -889,7 +889,7 @@ def test_biv_media_at_most_100_frames(tmp_path, monkeypatch):
 
 def test_biv_media_frame_times_are_the_saved_u_times_every_10_ms():
     times = [float(t) for t in range(0, 61, 2)]
-    assert post.frame_times(times, 10.0) == [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+    assert post.frame_times(times, 10.0) == [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]  # not the end
     assert post.frame_times([0.0, 3.0, 6.0], 10.0) == [0.0]
     assert post.last_at_or_before([0.0, 4.0, 9.0], 8.0) == 4.0
 
@@ -926,3 +926,27 @@ def test_clip_gif_refuses_a_wide_window(tmp_path):
             view_up=(0, 0, 1), normal=(1, 0, 0), origin=(0.5, 0.5, 0.5),
             clims=((0, 1), (0, 1)), size=(800, 400),
         )  # fmt: skip
+
+
+def test_biv_media_a_1000_ms_beat_gives_100_frames_10_ms_apart():
+    saved = [2.0 * i for i in range(501)]  # 0 .. 1000 ms, every 2 ms
+    times = post.frame_times(saved)
+    assert len(times) == 100
+    assert np.allclose(np.diff(times), 10.0) and times[-1] == 990.0
+    n = len(times)
+    assert -(-n // post.MAX_FRAMES) == 1  # no stride
+
+
+def test_biv_media_from_results_skips_before_building_frames(tmp_path, monkeypatch):
+    """Without pyvista, ``--media`` warns and writes nothing, and builds no frame (which
+    would import pyvista)."""
+    monkeypatch.setitem(sys.modules, "pyvista", None)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("frames were built")
+
+    monkeypatch.setattr(post, "media_frames", fail)
+    media = tmp_path / "media"
+    with pytest.warns(UserWarning, match="pyvista is not available: the media are skipped"):
+        post.media_from_results(media, tmp_path, {}, {}, {}, {}, _frame(), ["post.py"])
+    assert not media.exists()

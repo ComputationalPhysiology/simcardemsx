@@ -187,6 +187,21 @@ def _half(
     return surface, np.asarray(surface["dof"]).astype(int)
 
 
+def _outline(grid: pyvista.DataSet, normal: np.ndarray, origin: np.ndarray, keep_normal: bool):
+    """The sparse outline of the rest shape of ``grid`` (the coarse mechanics mesh) on one
+    side of the plane: its surface after an exact cut (not crinkle), reduced to the edges
+    where the cut face meets the wall and the open rims, so it does not depend on the mesh
+    that is coloured."""
+    cut = grid.clip(normal=normal, origin=origin, invert=not keep_normal)
+    return cut.extract_surface(algorithm="dataset_surface").extract_feature_edges(
+        feature_angle=60.0,
+        boundary_edges=True,
+        feature_edges=True,
+        non_manifold_edges=False,
+        manifold_edges=False,
+    )
+
+
 def clip_gif(
     path: Path,
     ep_frames: HalfFrames,
@@ -207,8 +222,9 @@ def clip_gif(
     ``normal`` is the fine EP mesh (``ep_frames``, coloured by its scalar over
     ``clims[0]``), left, and the other half is the mechanics mesh (``mech_frames``,
     ``clims[1]``), right. Both are warped by their ``u`` and drawn with a grey outline of
-    their rest configuration. The camera sits on the side ``normal`` points to, which
-    looks at the EP half's cut face. The mechanics half's cut face points away from it, so
+    the rest configuration (the mechanics mesh's, exactly cut). The camera sits on the side
+    ``normal`` points to, which looks at the EP half's cut face. The mechanics half's cut
+    face points away from it, so
     that half is turned half a turn about the vertical axis through ``origin`` and set
     beside the other: the two cut faces then show the cavities, and a point is where it
     was, mirrored. ``frame(i)``, if given, is frame ``i``'s caption, bottom right. Two vertical
@@ -253,12 +269,8 @@ def clip_gif(
         for k, (surface, dofs, rest, name, values, us, turned) in enumerate(halves):
             surface[name] = np.zeros(len(dofs))
             surface.points = place(rest[dofs], turned)
-            outline = surface.extract_feature_edges(
-                feature_angle=60.0,
-                boundary_edges=True,
-                non_manifold_edges=False,
-                manifold_edges=False,
-            )
+            outline = _outline(mech_grid, n, o, keep_normal=turned)
+            outline.points = place(np.asarray(outline.points), turned)
             plotter.add_mesh(outline, color=OUTLINE, line_width=1, opacity=0.6)
             actor = plotter.add_mesh(
                 surface,
