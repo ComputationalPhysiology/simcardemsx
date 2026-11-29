@@ -29,7 +29,7 @@ import csv
 import json
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -102,16 +102,24 @@ def valve_open_intervals(
 def summarise(
     columns: dict[str, np.ndarray],
     failed_at: float | None,
-    ep: str = "synchronous",
+    ep: str = "durrer",
     t_a: np.ndarray | None = None,
+    unloading: Mapping[str, Any] | None = None,
+    ep_mesh: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The run's summary, from ``log.csv``'s ``columns``. ``ep`` is the run's ``--ep``,
-    and ``t_a`` the activation times (ms) of a reaction-eikonal run, whose largest is
-    the total activation time, ``total_activation_ms``."""
+    """The run's summary, from ``log.csv``'s ``columns``. ``ep`` is the run's ``--ep``.
+    ``t_a`` are the first-beat activation times (ms, ``inf`` for a node that never
+    activates; see :func:`first_activation_ms`): the finite ones give
+    ``total_activation_ms`` (their span) and ``median_activation_ms``. ``unloading`` and
+    ``ep_mesh`` are recorded as given. Per ventricle, ``outflow_margin_mmHg`` is the
+    largest ``p - p_out``: negative if the outflow valve never opens."""
     t = columns["t_ms"]
     summary: dict[str, Any] = {"ep": ep}
     if t_a is not None:
-        summary["total_activation_ms"] = float(np.max(t_a))
+        finite = np.asarray(t_a, dtype=float)
+        finite = finite[np.isfinite(finite)]
+        summary["total_activation_ms"] = float(finite.max() - finite.min())
+        summary["median_activation_ms"] = float(np.median(finite))
     for c, outflow in OUTFLOW.items():
         V, p = columns[f"V_{c}_mL"], columns[f"p_{c}_mmHg"]
         EDV, ESV = float(V.max()), float(V.min())
@@ -127,6 +135,7 @@ def summarise(
             "t_peak_p_ms": float(t[np.argmax(p)]),
             "outflow_valve_open": intervals,
             "ejects": any(interval["ejected_mL"] > 0 for interval in intervals),
+            "outflow_margin_mmHg": float(np.max(p - columns[f"circuit_{outflow}"])),
         }
     iterations = columns["newton_iterations"][1:]
     summary["max_conservation_drift"] = float(np.max(columns["conservation_drift"]))
@@ -138,7 +147,46 @@ def summarise(
         "failed_at_ms": failed_at,
     }
     summary["peak_Ta_mean_kPa"] = float(columns["Ta_mean_kPa"].max())
+    summary["Ta_mean_rest_kPa"] = float(columns["Ta_mean_kPa"][0])
+    if unloading is not None:
+        summary["unloading"] = dict(unloading)
+    if ep_mesh is not None:
+        summary["ep_mesh"] = dict(ep_mesh)
     return summary
+
+
+def reinflation_error_mm(x_ed: np.ndarray, x_unloaded: np.ndarray, u: np.ndarray) -> float:
+    """The largest distance, in mm, between the unloaded points displaced by the
+    inflation's ``u`` and the end-diastolic points they came from (all in m, one row per
+    point): ``max |x_unloaded + u - x_ed|``."""
+    return float(np.max(np.linalg.norm(x_unloaded + u - x_ed, axis=1)) * 1e3)
+
+
+def first_activation_ms(
+    times: np.ndarray,
+    rows: Sequence[np.ndarray],
+    *,
+    threshold: float = -30.0,
+    before_ms: float = 1000.0,
+) -> np.ndarray:
+    """Each node's first upward crossing of ``threshold`` (mV) before ``before_ms``,
+    linearly interpolated between the two saves that bracket it, from ``rows``, the
+    saved ``v`` (one array per time in ``times``, ms, same node order). ``inf`` for a
+    node that never crosses; a node already above ``threshold`` at the first save
+    gets that save's time."""
+    times = np.asarray(times, dtype=float)
+    v = np.asarray(rows, dtype=float)
+    out = np.full(v.shape[1], np.inf)
+    above = v >= threshold
+    out[above[0] & (times[0] < before_ms)] = times[0]
+    for k in range(1, len(times)):
+        new = np.isinf(out) & ~above[k - 1] & above[k]
+        if not new.any():
+            continue
+        frac = (threshold - v[k - 1, new]) / (v[k, new] - v[k - 1, new])
+        t_cross = times[k - 1] + frac * (times[k] - times[k - 1])
+        out[np.flatnonzero(new)[t_cross < before_ms]] = t_cross[t_cross < before_ms]
+    return out
 
 
 def plot(columns: dict[str, np.ndarray], path: Path) -> None:
@@ -294,14 +342,16 @@ def main(argv: list[str] | None = None) -> None:
     shutil.rmtree(post_dir, ignore_errors=True)
     post_dir.mkdir()
     columns = {key: np.array([row[key] for row in log]) for key in log[0]}
-    # The activation times are not rebuilt here: main.py recorded their largest.
-    info = json.loads(run.read_text()) if run.exists() else {}
-    total = info.get("total_activation_ms")
+    unloading_file = folder / "unloading.json"
+    unloading = json.loads(unloading_file.read_text()) if unloading_file.exists() else None
+    summary_file = folder / "summary.json"
+    ep_mesh = json.loads(summary_file.read_text()).get("ep_mesh") if summary_file.exists() else None
     summary = summarise(
         columns,
         failed_at,
-        ep=settings.get("ep_mode", "synchronous"),
-        t_a=None if total is None else np.array([total]),
+        ep=settings.get("ep_mode", "durrer"),
+        unloading=unloading,
+        ep_mesh=ep_mesh,
     )
     summary["tref_scale"] = settings["tref"]
     (post_dir / "summary.json").write_text(json.dumps(summary, indent=4))

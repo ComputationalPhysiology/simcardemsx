@@ -76,7 +76,14 @@ Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
   and ``tref_scale``, the ``--tref`` the run used. After a restart, both cover the
   whole run, from ``log.csv``. ``summary.json`` also records ``ep_mesh``, the EP mesh's
   metadata with the calibrated conductivities and the velocities they give, and
-  ``ep_step``, the backend and threads of this process's cell step.
+  ``ep_step``, the backend and threads of this process's cell step. Per ventricle it
+  also has ``outflow_margin_mmHg``, the largest ``p - p_out`` (negative if the valve
+  never opens), and ``Ta_mean_rest_kPa``, the mean ``Ta`` at t = 0. ``post.py`` adds
+  the activation span and median from the saved ``v``, and ``unloading``.
+- ``unloading.json`` (a fresh run only): the unloaded and end-diastolic volumes, the
+  end-diastolic and inflated pressures, and ``reinflation_error_mm``, the largest
+  distance between the unloaded mesh displaced by the inflation's ``u`` and the
+  end-diastolic mesh, at the P1 dofs.
 - ``timings.json``: this process's wall time in the EP ODE step, the EP PDE step and
   the mechanics solve (as in ``slab``), plus the loop and the
   whole run, ``setup_s`` (the start of ``main`` to the start of the loop) and
@@ -177,7 +184,7 @@ from odefiles.composed import (  # noqa: E402
 from scheme_comparison.record import Recorder  # noqa: E402
 
 from circulation_biv import cells, ep_mesh  # noqa: E402
-from circulation_biv.post import plot, summarise  # noqa: E402
+from circulation_biv.post import plot, reinflation_error_mm, summarise  # noqa: E402
 
 GEODIR = HERE / "meshes" / "ukb_mean_ed_clipped"
 PRESTRESS_FILE = "prestress_biv.h5"
@@ -228,7 +235,7 @@ EP_MODES = ("durrer", "synchronous", "re+", "re-")
 #: geometry, where a hand run measured total_activation_ms = 81.5 ms (79.99 ms on the
 #: tuning mesh), within the literature's 75-100 ms. Since then the eikonal runs on the EP
 #: mesh, along its own LDRB fibres rather than the mechanics' cell averages, so the span
-#: differs; the run records the one it gets (``total_activation_ms``).
+#: differs; post.py measures the one it gets (``total_activation_ms``).
 CV_F = 0.29
 #: ``--ep durrer``: beat's defaults for the endocardial wave (mm/ms) and the height of the
 #: heart frame (0 at the apex, 1 at the base) up to which the endocardium is stimulated.
@@ -249,7 +256,13 @@ SNES_ATOL = 1e-9
 EP_RESULTS = ("v", "cai")
 MECHANICS_RESULTS = ("u", "lmbda", "tension_kPa", "stiffness_kPa")
 #: Everything a run writes into its output folder, and so what --overwrite deletes.
-OUTPUT_ARTIFACTS = (*ARTIFACTS, *demo_io.RECORDER_ARTIFACTS, "summary.json", "pv_loops.png")
+OUTPUT_ARTIFACTS = (
+    *ARTIFACTS,
+    *demo_io.RECORDER_ARTIFACTS,
+    "summary.json",
+    "pv_loops.png",
+    "unloading.json",
+)
 #: The arguments that do not define the physics: the run's length, its output, and how
 #: the cell step is computed, which changes its results only at round-off.
 NOT_PHYSICS = (
@@ -1417,7 +1430,12 @@ def main(argv: list[str] | None = None):
     )
 
     u_pre = prestress(geometry, geo, p_ED, cachedir, comm, run_settings)
+    # The P1 vector space's dof coordinates before and after the unloading, for the
+    # re-inflation error (unloading.json).
+    V_x = _vector_space(geometry.mesh, "P_1")
+    x_ed = V_x.tabulate_dof_coordinates()
     geometry.deform(u_pre)
+    x_unloaded = V_x.tabulate_dof_coordinates()
     f0 = pulse.utils.map_vector_field(f=geo.f0, u=u_pre, normalize=True, name="f0_unloaded")
     s0 = pulse.utils.map_vector_field(f=geo.s0, u=u_pre, normalize=True, name="s0_unloaded")
 
@@ -1485,6 +1503,22 @@ def main(argv: list[str] | None = None):
             f"Inflated to LV {V0['LV']:.2f} mL at {p_inflated[0] / mmHg:.2f} mmHg, "
             f"RV {V0['RV']:.2f} mL at {p_inflated[1] / mmHg:.2f} mmHg",
         )
+        u_inflated = dolfinx.fem.Function(V_x)
+        u_inflated.interpolate(inflation.u)
+        unloading = {
+            "unloaded_volumes_mL": {c: unloaded[c] / mL for c in CHAMBERS},
+            "ed_volumes_mL": {c: EDV[c] / mL for c in CHAMBERS},
+            "p_ED_mmHg": {c: p_ED[c] * 1e3 / mmHg for c in CHAMBERS},
+            "inflated_volumes_mL": V0,
+            "inflated_pressures_mmHg": {c: p / mmHg for c, p in zip(CHAMBERS, p_inflated)},
+            "reinflation_error_mm": reinflation_error_mm(
+                x_ed,
+                x_unloaded,
+                u_inflated.x.array.reshape(-1, 3),
+            ),
+        }
+        if comm.rank == 0:
+            (outdir / "unloading.json").write_text(json.dumps(unloading, indent=4))
 
     # ---------------------------------------------------------
     # 4. The coupled mechanics problem
@@ -1623,7 +1657,6 @@ def main(argv: list[str] | None = None):
             "split": "zetasplit",
             "scheme": args.scheme,
             "ep": args.ep_mode,
-            **({} if t_a is None else {"total_activation_ms": float(t_a.x.array.max())}),
             "dt_mech_ms": dt_mech,
             "t_end_ms": args.t_end,
             "regime": {
@@ -1825,7 +1858,6 @@ def main(argv: list[str] | None = None):
                 columns(),
                 t_fail,
                 ep=args.ep_mode,
-                t_a=None if t_a is None else t_a.x.array,
             )
             summary["tref_scale"] = args.tref
             summary["ep_mesh"] = {

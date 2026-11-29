@@ -320,9 +320,10 @@ def test_summarise_reports_activation_time():
     reaction_eikonal = post.summarise(columns, None, ep="re-", t_a=np.array([0.0, 79.5, 12.0]))
     assert reaction_eikonal["ep"] == "re-"
     assert reaction_eikonal["total_activation_ms"] == 79.5
-    synchronous = post.summarise(columns, None)
+    synchronous = post.summarise(columns, None, ep="synchronous")
     assert synchronous["ep"] == "synchronous"
     assert "total_activation_ms" not in synchronous
+    assert "median_activation_ms" not in synchronous
 
 
 def test_physics_records_the_ep_numerics():
@@ -568,3 +569,79 @@ def test_log_has_the_transfer_columns():
     assert [c for c in fields if c in columns] == columns
     assert fields.index("Ta_mean_kPa") < fields.index(columns[0])
     assert fields.index(columns[-1]) < fields.index("newton_iterations")
+
+
+def _columns(p_lv, p_rv):
+    t = np.array([0.0, 2.0, 4.0, 6.0, 8.0])
+    return {
+        "t_ms": t,
+        "V_LV_mL": np.array([100.0, 100.0, 90.0, 80.0, 80.0]),
+        "p_LV_mmHg": np.asarray(p_lv, dtype=float),
+        "circuit_p_AR_SYS": np.full_like(t, 80.0),
+        "V_RV_mL": np.array([70.0, 71.0, 72.0, 71.0, 70.0]),
+        "p_RV_mmHg": np.asarray(p_rv, dtype=float),
+        "circuit_p_AR_PUL": np.full_like(t, 15.0),
+        "conservation_drift": np.zeros_like(t),
+        "Ta_mean_kPa": np.array([0.25, 1.0, 5.0, 3.0, 2.0]),
+        "newton_iterations": np.array([0.0, 3.0, 2.0, 4.0, 3.0]),
+    }
+
+
+def test_reinflation_error():
+    x_ed = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    x_unloaded = np.array([[0.1, 0.0, 0.0], [0.9, 0.0, 0.0]])
+    # Row 0 lands at 0.0, row 1 at 1.0015: 1.5 mm off.
+    u = np.array([[-0.1, 0.0, 0.0], [0.1, 0.0, 0.0015]])
+    assert post.reinflation_error_mm(x_ed, x_unloaded, u) == pytest.approx(
+        1.5,
+        rel=1e-12,
+    )
+
+
+def test_summarise_reports_margins_rest_tension_and_unloading():
+    columns = _columns([10.0, 50.0, 90.0, 85.0, 40.0], [4.0, 6.0, 8.0, 6.0, 4.0])
+    unloading = {"reinflation_error_mm": 1.5}
+    ep_mesh = {"nodes": 10}
+    summary = post.summarise(columns, None, unloading=unloading, ep_mesh=ep_mesh)
+    assert summary["LV"]["outflow_margin_mmHg"] == 10.0
+    assert summary["RV"]["outflow_margin_mmHg"] == -7.0
+    assert summary["Ta_mean_rest_kPa"] == 0.25
+    assert summary["unloading"] == unloading
+    assert summary["ep_mesh"] == ep_mesh
+    bare = post.summarise(columns, None)
+    assert "unloading" not in bare
+    assert "ep_mesh" not in bare
+
+
+def test_summarise_never_open_valve_has_a_negative_margin():
+    columns = _columns([10.0, 50.0, 90.0, 85.0, 40.0], [4.0, 10.0, 13.0, 9.0, 4.0])
+    rv = post.summarise(columns, None)["RV"]
+    assert rv["outflow_margin_mmHg"] == -2.0
+    assert rv["ejects"] is False
+
+
+def test_total_activation_is_the_span():
+    columns = _columns([10.0, 50.0, 90.0, 85.0, 40.0], [4.0, 6.0, 8.0, 6.0, 4.0])
+    summary = post.summarise(columns, None, t_a=np.array([5.0, 85.0, np.inf]))
+    assert summary["total_activation_ms"] == 80.0
+    assert summary["median_activation_ms"] == 45.0
+
+
+def test_first_activation_interpolates_and_skips_what_never_crosses():
+    times = np.array([0.0, 10.0, 20.0, 1010.0, 1020.0])
+    rows = [
+        np.array([-80.0, -80.0, -10.0, -80.0, -80.0]),
+        np.array([-80.0, -80.0, -10.0, -80.0, -80.0]),
+        np.array([-20.0, -80.0, -10.0, -80.0, -80.0]),
+        np.array([-80.0, -80.0, -10.0, -80.0, -80.0]),
+        np.array([-80.0, 20.0, -10.0, -80.0, 0.0]),
+    ]
+    # Node 0: -80 at 10 ms to -20 at 20 ms crosses -30 at 10 + 10 * 50/60.
+    # Node 1: crosses only after the first beat. Node 2: above at the first save.
+    # Node 3: never. Node 4: crosses at 1010-1020, after the first beat.
+    got = post.first_activation_ms(times, rows)
+    assert got[0] == pytest.approx(10.0 + 10.0 * 50.0 / 60.0, rel=1e-12)
+    assert np.isinf(got[1])
+    assert got[2] == 0.0
+    assert np.isinf(got[3])
+    assert np.isinf(got[4])
