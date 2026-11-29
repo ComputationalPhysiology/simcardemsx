@@ -536,7 +536,8 @@ def write_transfer_png(
     mesh = functions["lmbda"].function_space.mesh
     p1 = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))
     panels = []
-    for ep_name, mech_name, label in (("S", "input_S", "S"), ("lmbda_ep", "lmbda", "lmbda")):
+    crossings = (("S", "input_S", "S", "received"), ("lmbda_ep", "lmbda", "lmbda", "sent"))
+    for ep_name, mech_name, label, verb in crossings:
         source = functions[mech_name]
         source.x.array[:] = saved[mech_name][t]
         averaged = dolfinx.fem.Function(p1, name=label)
@@ -545,7 +546,7 @@ def write_transfer_png(
         ep_f.x.array[:] = saved[ep_name][t]
         panels.append((f"{label} on the EP mesh, t = {t:g} ms", _grid(ep_f, label), label))
         panels.append(
-            (f"{label} the mechanics received, averaged on P1", _grid(averaged, label), label),
+            (f"{label} the mechanics {verb}, averaged on P1", _grid(averaged, label), label),
         )
     views.transfer_png(
         path,
