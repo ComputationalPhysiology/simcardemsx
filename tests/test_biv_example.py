@@ -8,6 +8,7 @@ builders replaced by ones that fail if called.
 
 import hashlib
 import importlib
+import json
 import sys
 import types
 from pathlib import Path
@@ -57,7 +58,13 @@ def test_every_option_is_physics_or_not():
 
 @pytest.mark.parametrize(
     "argv",
-    [("--tref", "5"), ("--scheme", "stabilized"), ("--dt-mech", "1"), ("--ep", "re-")],
+    [
+        ("--tref", "5"),
+        ("--scheme", "stabilized"),
+        ("--dt-mech", "1"),
+        ("--ep", "re-"),
+        ("--ep", "synchronous"),
+    ],
     ids=lambda argv: argv[0],
 )
 def test_physics_options_change_the_hash(argv):
@@ -232,6 +239,68 @@ def test_eikonal_settings_are_physics():
     assert eikonal["sources"] == ["LV", "RV"]
     assert eikonal["period_ms"] == biv.PERIOD
     assert eikonal["foot"]
+
+
+def test_durrer_is_the_default_and_physics():
+    import inspect
+
+    from beat.activation_sequence import DURRER_ROOT_SITES, EndocardialActivation
+
+    assert biv.EP_MODES == ("durrer", "synchronous", "re+", "re-")
+    assert biv.parse_args([]).ep_mode == "durrer"
+    assert physics_hash(_physics("--ep", "synchronous")) != physics_hash(_physics())
+    durrer = _physics()["ep"]["durrer"]
+    assert set(durrer["root_sites"]) == set(DURRER_ROOT_SITES)
+    site = durrer["root_sites"]["RV septal"]
+    assert site == {"surface": "RV", "height": 0.5, "position": "septal", "delay": 5.0}
+    assert durrer["endocardial_cv_mm_per_ms"] == 2.0
+    assert durrer["max_height"] == 0.85
+    assert durrer["anterior_point"] == "centroid of PV_ED.stl"
+    parameters = inspect.signature(EndocardialActivation.stimulus).parameters
+    assert durrer["stimulus"] == {
+        "amplitude": parameters["amplitude"].default,
+        "duration": parameters["duration"].default,
+    }
+    json.dumps(durrer)  # plain values
+
+
+def test_durrer_zeroes_the_cellular_stimulus():
+    values = biv.ep_parameter_values({}, biv.model_settings(), "durrer")
+    assert values["i_Stim_Amplitude"] == 0.0
+    assert "i_Stim_Amplitude" not in biv.ep_parameter_values(
+        {},
+        biv.model_settings(),
+        "synchronous",
+    )
+
+
+def test_durrer_starts_cover_every_beat():
+    """Review Focus 5: one stimulus per beat started before t_end."""
+    assert biv.durrer_starts(2500, 1000) == [0, 1000, 2000]
+    assert biv.durrer_starts(1000, 1000) == [0]
+    assert biv.durrer_starts(1001, 1000) == [0, 1000]
+    assert biv.durrer_starts(60, 1000) == [0]
+
+
+def test_pv_point_reads_an_ascii_stl(tmp_path):
+    """Area-weighted centroid of the triangles, rotated by R about the origin, in m."""
+    triangles = [
+        ((0, 0, 0), (2, 0, 0), (0, 2, 0)),  # area 2, centroid (2/3, 2/3, 0)
+        ((0, 0, 4), (6, 0, 4), (0, 6, 4)),  # area 18, centroid (2, 2, 4)
+    ]
+    lines = ["solid pv"]
+    for tri in triangles:
+        lines += ["facet normal 0 0 1", " outer loop"]
+        lines += [f"  vertex {x} {y} {z}" for x, y, z in tri]
+        lines += [" endloop", "endfacet"]
+    lines.append("endsolid pv")
+    (tmp_path / "PV_ED.stl").write_text("\n".join(lines))
+    R = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
+    (tmp_path / "info_geometry.json").write_text(json.dumps({"rotation_matrix": R}))
+
+    centroid = (2 * np.array([2 / 3, 2 / 3, 0]) + 18 * np.array([2, 2, 4])) / 20
+    expected = np.array(R) @ centroid * 1e-3
+    np.testing.assert_allclose(biv.pv_point(tmp_path), expected, rtol=1e-12)
 
 
 def test_summarise_reports_activation_time():

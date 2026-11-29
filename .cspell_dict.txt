@@ -638,3 +638,7 @@ Fitz
 Nagumo
 nbeats
 geodir
+endloop
+endfacet
+endsolid
+unrotated

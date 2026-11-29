@@ -121,6 +121,7 @@ import argparse
 import dataclasses
 import functools
 import hashlib
+import inspect
 import json
 import logging
 import shutil
@@ -140,6 +141,7 @@ import numpy as np
 import pint
 import pulse
 import ufl
+from beat.activation_sequence import DURRER_ROOT_SITES, EndocardialActivation
 from beat.eikonal import Source, solve_eikonal
 from beat.reaction_eikonal import ExponentialFoot, FootCurrentODESolver
 from circulation import base, regazzoni2020
@@ -205,11 +207,12 @@ PERIOD = 1000.0  # ms: one beat, the circuit's RR = 1 / HR and ToR-ORd's pacing 
 TREF_SCALE = 3.0
 DT_MECH = 2.0  # ms, the demo's; the default of --dt-mech
 SCHEMES = ("monolithic", "segregated", "stabilized")
-#: ``synchronous``: every point fires at t = 0 (ToR-ORd's own stimulus), with beat's
-#: monodomain PDE. ``re+``, ``re-``: reaction-eikonal EP, activated from the whole LV and
-#: RV endocardium at t = 0 (Petras et al. 2023), with (``re+``) or without (``re-``) the
-#: PDE.
-EP_MODES = ("synchronous", "re+", "re-")
+#: ``durrer``: Durrer's endocardial activation sequence (beat's ``EndocardialActivation``)
+#: stimulates the monodomain PDE once per beat. ``synchronous``: every point fires at
+#: t = 0 (ToR-ORd's own stimulus), with beat's monodomain PDE. ``re+``, ``re-``:
+#: reaction-eikonal EP, activated from the whole LV and RV endocardium at t = 0 (Petras
+#: et al. 2023), with (``re+``) or without (``re-``) the PDE.
+EP_MODES = ("durrer", "synchronous", "re+", "re-")
 #: Fibre conduction velocity (m/s) of the eikonal solve under ``--ep re+`` and ``re-``,
 #: tuned on 2026-11-24 so that total activation takes about 80 ms: at a fibre CV of 1 m/s
 #: (sheet 2/3, normal 1/3, sources the whole LV and RV endocardium) the largest activation
@@ -223,6 +226,10 @@ EP_MODES = ("synchronous", "re+", "re-")
 #: mesh, along its own LDRB fibres rather than the mechanics' cell averages, so the span
 #: differs; the run records the one it gets (``total_activation_ms``).
 CV_F = 0.29
+#: ``--ep durrer``: beat's defaults for the endocardial wave (mm/ms) and the height of the
+#: heart frame (0 at the apex, 1 at the base) up to which the endocardium is stimulated.
+ENDOCARDIAL_CV = 2.0
+ENDOCARDIAL_MAX_HEIGHT = 0.85
 DT_EP = 0.05  # ms
 EP_REFINE = 2  # the default of --ep-refine
 #: ``c``: beat's compiled C cell step (``ode_model.compile_ep_scheme``); ``numpy``: the
@@ -305,8 +312,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--ep",
         dest="ep_mode",
         choices=EP_MODES,
-        default="synchronous",
-        help="EP model (default: %(default)s: every point fires at t = 0). re+ and re-: "
+        default=EP_MODES[0],
+        help="EP model (default: %(default)s: Durrer's endocardial activation sequence "
+        "stimulates the monodomain PDE once per beat, the anterior direction towards the "
+        "pulmonary valve). synchronous: every point fires at t = 0. re+ and re-: "
         "reaction-eikonal, activated from the LV and RV endocardium at t = 0, with (re+) "
         "or without (re-) the monodomain PDE. The choice is physics.",
     )
@@ -502,6 +511,21 @@ def model_settings() -> dict[str, Any]:
                 "targets_mm_per_ms": {"longitudinal": 0.6, "transverse": 0.3},
                 "start": "Niederer",
                 "rtol": 0.02,
+            },
+            # Durrer's activation (--ep durrer): beat's EndocardialActivation, with its
+            # defaults, stimulates the PDE once per beat. Its heart frame's anterior
+            # direction points at the pulmonary valve's centroid (pv_point).
+            "durrer": {
+                "root_sites": {
+                    name: dataclasses.asdict(site) for name, site in DURRER_ROOT_SITES.items()
+                },
+                "endocardial_cv_mm_per_ms": ENDOCARDIAL_CV,
+                "max_height": ENDOCARDIAL_MAX_HEIGHT,
+                "anterior_point": "centroid of PV_ED.stl",
+                "stimulus": {
+                    name: inspect.signature(EndocardialActivation.stimulus).parameters[name].default
+                    for name in ("amplitude", "duration")
+                },
             },
             # Reaction-eikonal EP (--ep re+, re-): the endocardium of both ventricles fires at
             # t = 0 (Petras et al. 2023), every beat. Conduction velocities along the fibre,
@@ -977,7 +1001,7 @@ def ep_parameter_values(
     """The EP half's parameters the run sets, beside each node's ``celltype``: ``land``,
     Land's calibration as the EP half declares it (``place(...)["ep"]``), ToR-ORd's
     stimulus period set to the beat, and, in every mode but ``synchronous``, which fires
-    it, the stimulus amplitude 0."""
+    it, the stimulus amplitude 0 (``durrer`` stimulates the PDE instead)."""
     values = {**land, **run_settings["ep"]["ode_parameters"]}
     if ep_mode != "synchronous":
         values["i_Stim_Amplitude"] = 0.0
@@ -1108,7 +1132,7 @@ def make_ep_solver(
         missing_variables=np.zeros((len(missing), num_points)) if missing else None,
         num_missing_variables=len(missing),
     )
-    if ep_mode == "synchronous":
+    if ep_mode in ("synchronous", "durrer"):
         return beat.SplittingSolver(pde=pde, ode=ode, splitting=ep_settings["splitting"])
     if t_a is None:
         raise ValueError(f"--ep {ep_mode} needs the activation times t_a")
@@ -1122,6 +1146,57 @@ def make_ep_solver(
         pde=pde if ep_mode == "re+" else None,
         ode=foot_ode,
         splitting=ep_settings["splitting"],
+    )
+
+
+def pv_point(geodir: Path) -> np.ndarray:
+    """The pulmonary valve's centroid in the run's frame (metres): the area-weighted
+    centroid of the triangles of ``geodir / "PV_ED.stl"`` (ASCII, atlas frame, mm), mapped
+    by ``info_geometry.json``'s ``rotation_matrix`` R (``x_new = R x``, about the origin,
+    as cardiac-geometries rotates) and scaled by 1e-3. The valve is on the anterior side
+    of beat's heart frame, whose sign the BiV's own markers cannot give (they have no
+    ``PV``)."""
+    vertices = []
+    for line in (geodir / "PV_ED.stl").read_text().splitlines():
+        parts = line.split()
+        if parts and parts[0] == "vertex":
+            vertices.append([float(c) for c in parts[1:4]])
+    if not vertices or len(vertices) % 3:
+        raise ValueError(f"{geodir / 'PV_ED.stl'} holds no ASCII triangles")
+    triangles = np.array(vertices).reshape(-1, 3, 3)
+    area = 0.5 * np.linalg.norm(
+        np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]),
+        axis=1,
+    )
+    centroid = area @ triangles.mean(axis=1) / area.sum()
+    rotation = np.array(json.loads((geodir / "info_geometry.json").read_text())["rotation_matrix"])
+    return rotation @ centroid * 1e-3
+
+
+def durrer_starts(t_end_ms: float, period_ms: float) -> list[float]:
+    """When the Durrer stimulus fires: every ``k * period_ms`` below ``t_end_ms``, one per
+    beat started."""
+    count = int(np.ceil(t_end_ms / period_ms - 1e-9))
+    return [k * period_ms for k in range(max(count, 1))]
+
+
+def durrer_activation(ep: ep_mesh.EPMesh, anterior_point: np.ndarray) -> EndocardialActivation:
+    """beat's :class:`~beat.activation_sequence.EndocardialActivation` on the EP mesh
+    (metres): Durrer's root sites on the LV and RV endocardium, beat's defaults for the
+    wave's speed and height, and the heart frame's anterior direction towards
+    ``anterior_point`` (:func:`pv_point`)."""
+    markers = ep.markers
+    return EndocardialActivation(
+        ep.mesh,
+        ep.facet_tags,
+        lv=markers["LV"][0],
+        rv=markers["RV"][0],
+        epi=markers["EPI"][0],
+        base=markers["BASE"][0],
+        anterior_point=anterior_point,
+        conduction_velocity=beat.units.ureg.Quantity(ENDOCARDIAL_CV, "mm/ms"),
+        max_height=ENDOCARDIAL_MAX_HEIGHT,
+        mesh_unit="m",
     )
 
 
@@ -1399,7 +1474,14 @@ def main(argv: list[str] | None = None):
         {t: cells.cell_parameters(modules.ep, ep_values, t) for t in steady},
         celltype,
     )
-    t_a = None if args.ep_mode == "synchronous" else eikonal_activation(ep, run_settings)
+    activation = None
+    starts_ms: list[float] = []
+    if args.ep_mode == "durrer":
+        anterior_point = pv_point(GEODIR)
+        logger.info(f"Durrer's anterior point, the pulmonary valve's centroid: {anterior_point}")
+        activation = durrer_activation(ep, anterior_point)
+        starts_ms = durrer_starts(args.t_end, PERIOD)
+    t_a = eikonal_activation(ep, run_settings) if args.ep_mode in ("re+", "re-") else None
     ep_solver = make_ep_solver(
         modules.ep,
         ep,
@@ -1410,6 +1492,8 @@ def main(argv: list[str] | None = None):
         states=ep_states,
         parameters=ep_parameters,
         t_a=t_a,
+        activation=activation,
+        starts_ms=starts_ms,
     )
     ode = dolfin_ode_solver(ep_solver)  # the wrapped ODE solver under reaction-eikonal EP
     # P1 on the EP mesh: values going back to EP are averaged onto the EP ODE space, which
