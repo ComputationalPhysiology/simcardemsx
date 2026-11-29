@@ -426,14 +426,15 @@ def ecg_rows(
     conductivities: Mapping[str, float],
     points: Mapping[str, np.ndarray],
     *,
-    C_m_uF_per_m2: float = 1.0e4,
+    C_m_uF_per_m2: float,
 ) -> list[dict[str, float]]:
     """The twelve leads at every one of ``times`` (ms), from ``v_series``, one array of P1
     values on ``ep.mesh`` per time, as ``results.h5`` holds them.
 
     ``beat.ECGRecovery`` with ``sigma_b`` 1, ``C_m`` ``C_m_uF_per_m2`` (the run's
-    0.01 uF/mm2) and ``M`` the conductivity tensor along ``ep.f0`` of ``conductivities``
-    (``g_il``, ``g_it``, ``g_el``, ``g_et`` in S/m and ``chi`` in 1/m: the run's
+    ``ep.C_m_uF_per_mm2`` times 1e6, for a mesh in metres) and ``M`` the conductivity
+    tensor along ``ep.f0`` of ``conductivities`` (``g_il``, ``g_it``, ``g_el``, ``g_et`` in
+    S/m and ``chi`` in 1/m: the run's
     calibration), and ``beat.ecg.ElectrodePotentials`` at ``points``, combined by
     ``beat.ecg.twelve_lead()``. Each row is ``t_ms`` and a column per lead, in that order.
     """
@@ -646,7 +647,15 @@ def main(argv: list[str] | None = None) -> None:
     if v_times and "cai" in ep_saved:
         write_ep_fields(post_dir / "fields_ep.bp", ep_funcs, ep_saved, functions["u"], saved["u"])
     if v_times:
-        rows = ecg_rows(v_times, v_rows, ep, conductivities, electrode_points(frame))
+        c_m = settings["ep"]["C_m_uF_per_mm2"] * 1.0e6  # uF/mm2 -> uF/m2, the mesh being in m
+        rows = ecg_rows(
+            v_times,
+            v_rows,
+            ep,
+            conductivities,
+            electrode_points(frame),
+            C_m_uF_per_m2=c_m,
+        )
         log_ecg = CsvLog(post_dir / "ecg.csv", ECG_FIELDS)
         log_ecg.start()
         for row in rows:

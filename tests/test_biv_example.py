@@ -714,11 +714,27 @@ def test_ecg_rows_have_the_twelve_leads(monkeypatch):
             return potentials
 
     monkeypatch.setattr(beat.ecg, "ElectrodePotentials", Fixed)
+    given = []
+    real = beat.ECGRecovery
+
+    def recording(**kwargs):
+        given.append(kwargs["C_m"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(beat, "ECGRecovery", recording)
     points = {name: np.array([2.0 + k, 0.0, 0.0]) for k, name in enumerate(names)}
     v = np.zeros(dolfinx.fem.functionspace(mesh, ("P", 1)).dofmap.index_map.size_local)
     conductivities = {"g_il": 1.0, "g_it": 0.5, "g_el": 4.0, "g_et": 6.0, "chi": 140000.0}
 
-    rows = post.ecg_rows([0.0, 1.0], [v, v + 1], ep, conductivities, points)
+    rows = post.ecg_rows(
+        [0.0, 1.0],
+        [v, v + 1],
+        ep,
+        conductivities,
+        points,
+        C_m_uF_per_m2=2.5e3,
+    )
+    assert given == [2.5e3]
 
     assert [row["t_ms"] for row in rows] == [0.0, 1.0]
     for row in rows:
