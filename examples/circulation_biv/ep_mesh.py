@@ -13,7 +13,10 @@ pushed forward by the unloading, so the two differ slightly. The layers are
 
 Everything is written to ``ep_mesh.h5`` (io4dolfinx, h5py) and ``ep_mesh.json``, the
 latter last, and read back by ``main.py`` and ``post.py`` alike, a fresh build included,
-so every process sees one cell and node numbering.
+so every process sees one cell and node numbering. The JSON records the refinement level,
+the LDRB angles and the layer sizes, and :func:`read_ep_mesh` refuses a cache whose
+recipe differs from the run's, or which is not nested in the mesh it should have been
+refined from (after a new prestress, say), naming the folder to delete.
 """
 
 from __future__ import annotations
@@ -214,9 +217,72 @@ def write_ep_mesh(folder: Path, ep: EPMesh) -> None:
     ep.mesh.comm.Barrier()
 
 
-def read_ep_mesh(folder: Path, comm: MPI.Intracomm, *, levels: int) -> EPMesh:
-    """The cache in ``folder``. ``FileNotFoundError`` without its JSON, ``ValueError``
-    naming both levels when the cache was built at another one."""
+def recipe_mismatch(
+    metadata: Mapping[str, Any],
+    *,
+    ldrb_angles: Mapping[str, float],
+    layer_sizes: tuple[float, float] | list[float],
+) -> list[str]:
+    """What differs between a cache's recorded ``metadata`` and the run's LDRB angles and
+    layer sizes, one entry per setting, empty when nothing does."""
+    differences = []
+    stored = {k: float(v) for k, v in metadata.get("ldrb_angles", {}).items()}
+    wanted = {k: float(v) for k, v in ldrb_angles.items()}
+    for name in sorted(set(stored) | set(wanted)):
+        if stored.get(name) != wanted.get(name):
+            differences.append(
+                f"ldrb_angles[{name!r}] is {stored.get(name)}, the run's {wanted.get(name)}",
+            )
+    stored_sizes = [float(x) for x in metadata.get("layer_sizes", [])]
+    wanted_sizes = [float(x) for x in layer_sizes]
+    if stored_sizes != wanted_sizes:
+        differences.append(f"layer_sizes are {stored_sizes}, the run's {wanted_sizes}")
+    return differences
+
+
+def check_nested(
+    mesh: dolfinx.mesh.Mesh,
+    parent: dolfinx.mesh.Mesh,
+    folder: Path,
+    *,
+    tol: float = 1e-9,
+) -> None:
+    """``ValueError``, naming ``folder``, unless every vertex of ``parent`` is a vertex of
+    ``mesh`` to within ``tol`` (in mesh units). Refinement keeps every parent vertex, so a
+    parent that moved (another prestress, a translated mesh) or another mesh fails this."""
+    from scipy.spatial import cKDTree
+
+    points = np.vstack(mesh.comm.allgather(mesh.geometry.x))
+    parent_points = np.vstack(parent.comm.allgather(parent.geometry.x))
+    distance, _ = cKDTree(points).query(parent_points)
+    off = distance > tol
+    if off.any():
+        raise ValueError(
+            f"The EP mesh in {folder} is not nested in the unloaded mechanics mesh: "
+            f"{int(off.sum())} of its {len(parent_points)} vertices are not EP mesh vertices "
+            f"(the farthest {distance.max():.3g} m away), so the mechanics mesh or its "
+            f"prestress changed after the EP mesh was built; delete {folder} to rebuild it",
+        )
+
+
+def read_ep_mesh(
+    folder: Path,
+    comm: MPI.Intracomm,
+    *,
+    levels: int,
+    ldrb_angles: Mapping[str, float] | None = None,
+    layer_sizes: tuple[float, float] | list[float] | None = None,
+    parent: dolfinx.mesh.Mesh | None = None,
+) -> EPMesh:
+    """The cache in ``folder``. ``FileNotFoundError`` without its JSON, or with the JSON
+    but not ``ep_mesh.h5``, and ``ValueError`` naming both levels when the cache was built
+    at another one.
+
+    Given ``ldrb_angles`` and ``layer_sizes``, the run's recipe, a cache that recorded
+    others is refused (``ValueError`` naming each, :func:`recipe_mismatch`). Given
+    ``parent``, the unloaded mechanics mesh, a cache not nested in it is refused
+    (:func:`check_nested`). Each refusal names the folder to delete.
+    """
     folder = Path(folder)
     meta_path = folder / METADATA_FILE
     if not meta_path.exists():
@@ -228,8 +294,26 @@ def read_ep_mesh(folder: Path, comm: MPI.Intracomm, *, levels: int) -> EPMesh:
             f"The EP mesh in {folder} was refined {cached} times, but {levels} were asked for; "
             "delete the folder to rebuild it",
         )
+    if ldrb_angles is not None and layer_sizes is not None:
+        differences = recipe_mismatch(
+            stored["metadata"],
+            ldrb_angles=ldrb_angles,
+            layer_sizes=layer_sizes,
+        )
+        if differences:
+            raise ValueError(
+                f"The EP mesh in {folder} was built with another recipe: "
+                f"{'; '.join(differences)}. Delete {folder} to rebuild it",
+            )
     path = folder / MESH_FILE
+    if not path.exists():
+        raise FileNotFoundError(
+            f"The EP mesh cache {folder} has {METADATA_FILE} but no {MESH_FILE}; "
+            f"delete {folder} to rebuild it",
+        )
     mesh = io4dolfinx.read_mesh(path, comm, backend=IO_BACKEND)
+    if parent is not None:
+        check_nested(mesh, parent, folder)
     ffun = io4dolfinx.read_meshtags(path, mesh, meshtag_name="facet_tags", backend=IO_BACKEND)
     ctags = io4dolfinx.read_meshtags(path, mesh, meshtag_name="cell_tags", backend=IO_BACKEND)
     p1 = dolfinx.fem.functionspace(mesh, ("Lagrange", 1))

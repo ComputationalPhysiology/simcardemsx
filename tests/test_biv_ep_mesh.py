@@ -99,7 +99,14 @@ def _ep(levels=1):
         cell_tags=fct,
         markers={"LV": (1, 2), "EPI": (3, 2)},
         celltype=celltype,
-        metadata={"levels": levels, "nodes": 7, "cells": 9, "h_mm": 1.5, "ldrb_angles": {"a": 1.0}},
+        metadata={
+            "levels": levels,
+            "nodes": 7,
+            "cells": 9,
+            "h_mm": 1.5,
+            "ldrb_angles": {"a": 1.0, "b": -2.0},
+            "layer_sizes": [0.3, 0.3],
+        },
         **fields,
     )
 
@@ -152,6 +159,63 @@ def test_read_refuses_another_level(tmp_path):
 def test_read_without_cache_is_file_not_found(tmp_path):
     with pytest.raises(FileNotFoundError):
         ep_mesh.read_ep_mesh(tmp_path, MPI.COMM_WORLD, levels=1)
+
+
+def test_read_refuses_a_json_without_its_mesh(tmp_path):
+    ep_mesh.write_ep_mesh(tmp_path, _ep())
+    (tmp_path / ep_mesh.MESH_FILE).unlink()
+    with pytest.raises(FileNotFoundError, match=r"no ep_mesh\.h5.*delete"):
+        ep_mesh.read_ep_mesh(tmp_path, MPI.COMM_WORLD, levels=1)
+
+
+def _read_checked(folder, **changes):
+    """``read_ep_mesh`` with the recipe ``_ep`` records and the cube it was refined from,
+    each replaced by ``changes``."""
+    kwargs = {
+        "ldrb_angles": {"a": 1.0, "b": -2.0},
+        "layer_sizes": (0.3, 0.3),
+        "parent": _cube()[0],
+        **changes,
+    }
+    return ep_mesh.read_ep_mesh(folder, MPI.COMM_WORLD, levels=1, **kwargs)
+
+
+def test_read_accepts_the_run_recipe_and_its_parent(tmp_path):
+    """The recipe the cache recorded, and the mesh it was refined from (another object of
+    the same coordinates), are accepted: every parent vertex is an EP mesh vertex."""
+    ep_mesh.write_ep_mesh(tmp_path, _ep())
+    back = _read_checked(tmp_path)
+    assert back.metadata["layer_sizes"] == [0.3, 0.3]
+
+
+def test_read_refuses_another_ldrb_angle(tmp_path):
+    ep_mesh.write_ep_mesh(tmp_path, _ep())
+    with pytest.raises(ValueError, match=r"ldrb_angles\['b'\] is -2\.0, the run's -3\.0") as e:
+        _read_checked(tmp_path, ldrb_angles={"a": 1.0, "b": -3.0})
+    assert f"Delete {tmp_path}" in str(e.value)
+    with pytest.raises(ValueError, match=r"ldrb_angles\['c'\] is None"):
+        _read_checked(tmp_path, ldrb_angles={"a": 1.0, "b": -2.0, "c": 0.0})
+
+
+def test_read_refuses_another_layer_size(tmp_path):
+    ep_mesh.write_ep_mesh(tmp_path, _ep())
+    expected = r"layer_sizes are \[0\.3, 0\.3\], the run's \[0\.3, 0\.25\]"
+    with pytest.raises(ValueError, match=expected):
+        _read_checked(tmp_path, layer_sizes=(0.3, 0.25))
+
+
+def test_read_refuses_a_parent_it_is_not_nested_in(tmp_path):
+    """A parent that moved since the refinement (a shifted cube here; another prestress in
+    the BiV) is refused, naming the folder to delete."""
+    ep_mesh.write_ep_mesh(tmp_path, _ep())
+    shifted, _, _ = _cube()
+    shifted.geometry.x[:, 0] += 1e-6
+    with pytest.raises(ValueError, match=r"not nested.*27 of its 27 vertices") as e:
+        _read_checked(tmp_path, parent=shifted)
+    assert f"delete {tmp_path}" in str(e.value)
+    # a parent a little coarser than the cube's vertices, still on them, is nested
+    coarse = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
+    _read_checked(tmp_path, parent=coarse)
 
 
 def test_mean_edge_length_of_a_cube():

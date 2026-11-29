@@ -119,14 +119,20 @@ Serial only: the cavity pressures and the circuit's states are read as ``x.array
 which assumes one rank holds them.
 
 The mesh, the circuit's operating point and the prestressed displacement are cached
-under ``meshes/``; delete that directory to recompute them. So are the EP mesh of each
-refinement level, with its calibrated conductivities (``ep_r<n>/``, the calibration keyed
-by nothing but its file's existence: delete the folder after changing the cell model or
-the calibration's targets), and the steady states (``cache/steady_states/``, keyed by
-beat's hash of their inputs). Generating the mesh needs ``ukb-atlas`` (with pyvista, for
-the clipping) and ``fenicsx-ldrb``, and building an EP mesh needs ``fenicsx-ldrb``; install
-them by hand when you need them, ``python3 -m pip install ukb-atlas fenicsx-ldrb pyvista``
-(the first two are also in the ``demo`` extra). Mind numpy: ``fenicsx-ldrb`` depends
+under ``meshes/``, keyed only by whether they exist; delete that directory to recompute
+them. So are the EP mesh of each refinement level with its calibrated conductivities
+(``ep_r<n>/``), and the steady states (``cache/steady_states/``, keyed by beat's hash of
+their inputs). The EP mesh records its LDRB angles and layer sizes, and a run refuses a
+cached one whose recipe is not its own, or which is not nested in the unloaded mechanics
+mesh (after a new prestress, say), naming the folder to delete: delete ``ep_r<n>/`` after
+changing the LDRB angles, the layer sizes or the unloaded mesh. The calibration
+(``calibration.json``) is keyed by a fingerprint of its inputs and recomputes itself when
+they change (:func:`cells.calibrate`).
+
+Generating the mesh needs ``ukb-atlas`` (with pyvista, for the clipping) and
+``fenicsx-ldrb``, and building an EP mesh needs ``fenicsx-ldrb``; install them by hand
+when you need them, ``python3 -m pip install ukb-atlas fenicsx-ldrb pyvista`` (the first
+two are also in the ``demo`` extra). Mind numpy: ``fenicsx-ldrb`` depends
 on numba, which before 0.68 requires numpy < 2.5, so installing it may downgrade a
 newer numpy -- in the dev container 2.5.3 became 2.4.6 -- and putting that numpy back
 afterwards leaves numba, and with it ``ldrb``, unimportable; numba 0.68 accepts numpy
@@ -963,16 +969,31 @@ def compiled_ep_missing(backend: str, threads: int) -> str | None:
     return None
 
 
-def ep_refusal(args: argparse.Namespace) -> str | None:
+def ep_refusal(args: argparse.Namespace, recipe: Mapping[str, Any]) -> str | None:
     """None if the run can have the EP it asks for, else why not: an EP mesh that is not
-    cached needs ldrb to build it (:func:`ep_mesh.ldrb_missing`), and the cell step needs
-    what :func:`compiled_ep_missing` checks."""
-    if not (ep_mesh_folder(args.ep_refine) / ep_mesh.METADATA_FILE).exists():
+    cached needs ldrb to build it (:func:`ep_mesh.ldrb_missing`), a cached one must have
+    been built with ``recipe``'s LDRB angles and layer sizes (the run settings'
+    ``["ep"]["mesh"]``, :func:`ep_mesh.recipe_mismatch`), and the cell step needs what
+    :func:`compiled_ep_missing` checks."""
+    folder = ep_mesh_folder(args.ep_refine)
+    metadata_file = folder / ep_mesh.METADATA_FILE
+    if not metadata_file.exists():
         reason = ep_mesh.ldrb_missing()
         if reason is not None:
             return (
                 f"The EP mesh refined {args.ep_refine} times is not cached in "
-                f"{ep_mesh_folder(args.ep_refine)}, and building it needs ldrb: {reason}"
+                f"{folder}, and building it needs ldrb: {reason}"
+            )
+    else:
+        differences = ep_mesh.recipe_mismatch(
+            json.loads(metadata_file.read_text())["metadata"],
+            ldrb_angles=recipe["fibres"]["ldrb_angles"],
+            layer_sizes=(recipe["layers"]["endo_size"], recipe["layers"]["epi_size"]),
+        )
+        if differences:
+            return (
+                f"The EP mesh cached in {folder} was built with another recipe: "
+                f"{'; '.join(differences)}. Delete {folder} to rebuild it"
             )
     return compiled_ep_missing(args.ep_backend, args.ep_threads)
 
@@ -996,9 +1017,15 @@ def load_ep_mesh(
     times with ``run_settings``' fibres and layers. It is built into
     :func:`ep_mesh_folder` if it is not cached there, and read back from the cache either
     way, so every run and ``post.py`` see one numbering. The cell tag is ``Wall``
-    everywhere."""
+    everywhere.
+
+    A cache of another recipe, one not nested in ``geometry``'s mesh (the mesh or the
+    prestress changed after it was built) or one without its ``ep_mesh.h5`` ends the run
+    with ``SystemExit`` naming the folder to delete (:func:`ep_mesh.read_ep_mesh`).
+    """
     folder = ep_mesh_folder(levels)
     recipe = run_settings["ep"]["mesh"]
+    layer_sizes = (recipe["layers"]["endo_size"], recipe["layers"]["epi_size"])
     if not (folder / ep_mesh.METADATA_FILE).exists():
         start = time.perf_counter()
         logger.info(f"Building the EP mesh, refined {levels} times, into {folder}...")
@@ -1020,11 +1047,21 @@ def load_ep_mesh(
             geometry.markers,
             levels=levels,
             ldrb_angles=recipe["fibres"]["ldrb_angles"],
-            layer_sizes=(recipe["layers"]["endo_size"], recipe["layers"]["epi_size"]),
+            layer_sizes=layer_sizes,
         )
         logger.info(f"Built the EP mesh in {time.perf_counter() - start:.1f} s")
     comm.barrier()
-    return ep_mesh.read_ep_mesh(folder, comm, levels=levels)
+    try:
+        return ep_mesh.read_ep_mesh(
+            folder,
+            comm,
+            levels=levels,
+            ldrb_angles=recipe["fibres"]["ldrb_angles"],
+            layer_sizes=layer_sizes,
+            parent=geometry.mesh,
+        )
+    except (FileNotFoundError, ValueError) as error:
+        raise SystemExit(str(error)) from error
 
 
 def ep_parameter_values(
@@ -1189,14 +1226,28 @@ def pv_point(geodir: Path) -> np.ndarray:
     by ``info_geometry.json``'s ``rotation_matrix`` R (``x_new = R x``, about the origin,
     as cardiac-geometries rotates) and scaled by 1e-3. The valve is on the anterior side
     of beat's heart frame, whose sign the BiV's own markers cannot give (they have no
-    ``PV``)."""
+    ``PV``).
+
+    Raises ``FileNotFoundError`` if the file is missing, and ``ValueError`` if it holds no
+    ASCII triangles (a binary STL, say).
+    """
+    path = geodir / "PV_ED.stl"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} is missing: the pulmonary valve's surface comes with the mesh cache, "
+            f"so delete {geodir} and run main.py to generate it again",
+        )
+    try:
+        text = path.read_text()
+    except UnicodeDecodeError:
+        text = ""  # a binary STL
     vertices = []
-    for line in (geodir / "PV_ED.stl").read_text().splitlines():
+    for line in text.splitlines():
         parts = line.split()
         if parts and parts[0] == "vertex":
             vertices.append([float(c) for c in parts[1:4]])
     if not vertices or len(vertices) % 3:
-        raise ValueError(f"{geodir / 'PV_ED.stl'} holds no ASCII triangles")
+        raise ValueError(f"{path} holds no ASCII triangles (is it a binary STL?)")
     triangles = np.array(vertices).reshape(-1, 3, 3)
     area = 0.5 * np.linalg.norm(
         np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]),
@@ -1382,7 +1433,7 @@ def main(argv: list[str] | None = None):
 
     def physics_or_refusal() -> dict[str, Any]:
         result = physics(args)
-        refusal = ep_refusal(args)
+        refusal = ep_refusal(args, result["ep"]["mesh"])
         if refusal is not None:
             raise SystemExit(refusal)
         return result

@@ -3,9 +3,12 @@ physics hash holds, its refusals before anything is built, and its summary.
 
 Importing ``circulation_biv.main`` builds nothing, and none of these tests reaches the
 mesh cache, the code generation or the problem: the refusals are checked with the
-builders replaced by ones that fail if called.
+builders replaced by ones that fail if called. Nor do they reach odezoo or the network:
+every test reads a stand-in for the composed cell model's ``.ode`` file
+(:func:`offline_cell_model`).
 """
 
+import dataclasses
 import hashlib
 import importlib
 import json
@@ -26,6 +29,19 @@ try:
     composed = importlib.import_module("odefiles.composed")
 finally:
     sys.path.remove(str(EXAMPLES))
+
+
+@pytest.fixture(autouse=True)
+def offline_cell_model(tmp_path_factory, monkeypatch):
+    """The composed zeta split's ``.ode`` file is a stand-in, so no test fetches the cell
+    models from odezoo, and the file passes offline and without odezoo installed. The
+    physics hold the file by name and sha256 only, and nothing here generates code from
+    it. A test that sets ``composed.odezoo`` to ``None`` sees the real refusal."""
+    fake = tmp_path_factory.mktemp("offline") / "torord_land_zeta.ode"
+    fake.write_text("# stand-in for the composed ToR-ORd + Land zeta split\n")
+    monkeypatch.setattr(composed, "torord_land", lambda split, folder=None: fake)
+    monkeypatch.setattr(composed, "odezoo", types.SimpleNamespace(__name__="odezoo"))
+    return fake
 
 
 def _physics(*argv: str) -> dict:
@@ -303,6 +319,73 @@ def test_pv_point_reads_an_ascii_stl(tmp_path):
     np.testing.assert_allclose(biv.pv_point(tmp_path), expected, rtol=1e-12)
 
 
+def test_pv_point_refuses_a_missing_or_binary_stl(tmp_path):
+    with pytest.raises(FileNotFoundError, match="PV_ED.stl is missing"):
+        biv.pv_point(tmp_path)
+    # a binary STL: an 80-byte header, the triangle count and one 50-byte triangle
+    (tmp_path / "PV_ED.stl").write_bytes(b"\xff" * 80 + (1).to_bytes(4, "little") + b"\x80" * 50)
+    with pytest.raises(ValueError, match="binary STL"):
+        biv.pv_point(tmp_path)
+
+
+def _post_run(tmp_path, settings):
+    """A run folder holding only ``config.resolved.toml``, with ``settings``."""
+    from simcardemsx.results import write_resolved_settings
+
+    folder = tmp_path / "run"
+    folder.mkdir()
+    write_resolved_settings(folder / "config.resolved.toml", settings)
+    return folder
+
+
+def test_post_refuses_a_run_from_before_the_ep_mesh(tmp_path, monkeypatch):
+    """A run whose settings have no ``ep_refine`` ends post.py with the reason, before the
+    mesh is read."""
+
+    def fail(*args, **kwargs):
+        raise AssertionError("post.py read the mesh")
+
+    monkeypatch.setattr(post, "reference_geometry", fail)
+    folder = _post_run(tmp_path, {"tref": 3.0})
+    with pytest.raises(SystemExit, match="no ep_refine"):
+        post.main(["--output-dir", str(folder)])
+
+
+@pytest.mark.parametrize("stl", ["missing", "binary"])
+def test_post_refuses_a_missing_or_binary_pv_stl(tmp_path, monkeypatch, stl):
+    """post.py ends with the reason, not a traceback, when ``PV_ED.stl`` is missing or
+    binary (the meshes and conductivities stubbed)."""
+    monkeypatch.setattr(post, "reference_geometry", lambda settings: (None, None))
+    monkeypatch.setattr(post, "read_ep", lambda settings, parent: None)
+    monkeypatch.setattr(post, "run_conductivities", lambda settings, ep_mesh: {})
+    geodir = tmp_path / "geodir"
+    geodir.mkdir()
+    if stl == "binary":
+        (geodir / "PV_ED.stl").write_bytes(b"\xff" * 84 + b"\x80" * 50)
+    monkeypatch.setattr(biv, "GEODIR", geodir)
+    folder = _post_run(tmp_path, {"ep_refine": 2})
+    with pytest.raises(SystemExit, match="PV_ED.stl"):
+        post.main(["--output-dir", str(folder)])
+
+
+def test_post_takes_the_run_conductivities(tmp_path, monkeypatch):
+    """The ECG's conductivities are the run's own (``summary.json``'s ``ep_mesh``); the
+    shared calibration cache is read only for a run that wrote no summary, and neither
+    is ``FileNotFoundError``."""
+    monkeypatch.setattr(biv, "GEODIR", tmp_path / "geodir")
+    settings = {"ep_refine": 2}
+    own = {"g_il": 1.0, "chi": 2.0}
+    assert post.run_conductivities(settings, {"conductivities": own, "nodes": 3}) == own
+    with pytest.raises(FileNotFoundError, match="calibration.json"):
+        post.run_conductivities(settings, {"nodes": 3})
+    cached = {"g_il": 5.0, "chi": 2.0}
+    folder = biv.ep_mesh_folder(2)
+    folder.mkdir(parents=True)
+    (folder / biv.CALIBRATION_FILE).write_text(json.dumps({"conductivities": cached}))
+    assert post.run_conductivities(settings, None) == cached
+    assert post.run_conductivities(settings, {"conductivities": own}) == own
+
+
 def test_summarise_reports_activation_time():
     t = np.array([0.0, 2.0, 4.0])
     columns = {
@@ -372,6 +455,89 @@ def test_refuses_without_ldrb_and_no_cache_before_building(
         biv.main(["--t-end", "4", "--outdir", str(outdir)])
     assert list(outdir.iterdir()) == []
     assert not (tmp_path / "geodir").exists()
+
+
+def _write_ep_mesh_json(folder, levels, **metadata):
+    """An EP mesh cache's JSON alone, recording ``metadata`` over the run's recipe."""
+    recipe = biv.model_settings()["ep"]["mesh"]
+    folder.mkdir(parents=True)
+    stored = {
+        "levels": levels,
+        "ldrb_angles": dict(recipe["fibres"]["ldrb_angles"]),
+        "layer_sizes": [recipe["layers"]["endo_size"], recipe["layers"]["epi_size"]],
+        **metadata,
+    }
+    (folder / biv.ep_mesh.METADATA_FILE).write_text(
+        json.dumps({"markers": {}, "metadata": stored}),
+    )
+
+
+@pytest.mark.parametrize(
+    "change, named",
+    [
+        ({"ldrb_angles": {**biv.LDRB_ANGLES, "alpha_endo_lv": 50.0}}, "alpha_endo_lv"),
+        ({"layer_sizes": [0.25, 0.3]}, "layer_sizes"),
+    ],
+    ids=["angle", "layer"],
+)
+def test_refuses_an_ep_mesh_of_another_recipe_before_building(
+    tmp_path,
+    no_build,
+    monkeypatch,
+    change,
+    named,
+):
+    """A cached EP mesh whose recorded LDRB angles or layer sizes are not the run's ends
+    the run, naming the setting and the folder to delete, before anything is built or
+    written: the physics hash would hold the new recipe while the run used the old mesh."""
+    monkeypatch.setattr(biv, "GEODIR", tmp_path / "geodir")
+    _write_ep_mesh_json(biv.ep_mesh_folder(2), 2, **change)
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    with pytest.raises(SystemExit, match=f"another recipe.*{named}") as refusal:
+        biv.main(["--t-end", "4", "--outdir", str(outdir)])
+    assert f"Delete {biv.ep_mesh_folder(2)}" in str(refusal.value)
+    assert list(outdir.iterdir()) == []
+
+
+def test_load_ep_mesh_refuses_a_cache_not_nested_in_the_mechanics_mesh(tmp_path, monkeypatch):
+    """A cached EP mesh is read back only if every vertex of the unloaded mechanics mesh
+    is one of its vertices: after another prestress (a shifted mesh here) the run ends,
+    naming the folder to delete."""
+    from mpi4py import MPI
+
+    import dolfinx
+
+    monkeypatch.setattr(biv, "GEODIR", tmp_path / "geodir")
+    recipe = biv.model_settings()["ep"]["mesh"]
+    ep = _cube_ep_mesh()
+    ep = dataclasses.replace(
+        ep,
+        metadata={
+            "levels": 0,
+            "ldrb_angles": dict(recipe["fibres"]["ldrb_angles"]),
+            "layer_sizes": [recipe["layers"]["endo_size"], recipe["layers"]["epi_size"]],
+        },
+    )
+    ep.mesh.topology.create_entities(2)  # its (empty) facet tags are written
+    biv.ep_mesh.write_ep_mesh(biv.ep_mesh_folder(0), ep)
+
+    def parent(shift):
+        mesh = dolfinx.mesh.create_box(
+            MPI.COMM_WORLD,
+            [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
+            [1, 1, 1],
+            dolfinx.mesh.CellType.tetrahedron,
+        )
+        mesh.geometry.x[:, 2] += shift
+        return types.SimpleNamespace(mesh=mesh)
+
+    settings = biv.model_settings()
+    back = biv.load_ep_mesh(parent(0.0), 0, MPI.COMM_WORLD, settings)
+    assert back.metadata == ep.metadata
+    with pytest.raises(SystemExit, match="not nested") as refusal:
+        biv.load_ep_mesh(parent(1e-3), 0, MPI.COMM_WORLD, settings)
+    assert f"delete {biv.ep_mesh_folder(0)}" in str(refusal.value)
 
 
 def test_ep_backend_and_threads_are_not_physics():

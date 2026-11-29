@@ -6,9 +6,11 @@ and the spaces the run wrote from, not the coupled problem. The run has two mesh
 mechanics mesh comes from the cache under ``meshes/ukb_mean_ed_clipped/``
 (``main.load_geometry``: rotated, in metres), deformed to the unloaded reference by the
 cached prestress, as the run deforms it. The EP mesh is its refinement ``ep_refine``
-times, read from ``ep_r<n>/`` (:func:`ep_mesh.read_ep_mesh`), where ``v``, ``cai`` and
-the forward crossings ``S`` and ``W`` live. A missing cache is reported, not regenerated:
-generating it needs ``ukb-atlas`` and ``fenicsx-ldrb`` (see ``main.py``). Writes
+times, read from ``ep_r<n>/`` (:func:`ep_mesh.read_ep_mesh`, which refuses a cache of
+another recipe or one not nested in the mechanics mesh), where ``v``, ``cai`` and the
+forward crossings ``S`` and ``W`` live. A missing cache is reported, not regenerated:
+generating it needs ``ukb-atlas`` and ``fenicsx-ldrb`` (see ``main.py``). So are a run from
+before the EP mesh existed (no ``ep_refine``), and a missing or binary ``PV_ED.stl``. Writes
 ``post/``, replacing it whole:
 
 - ``summary.json`` and ``pv_loops.png``: what the run writes at its end, by the same
@@ -26,10 +28,11 @@ generating it needs ``ukb-atlas`` and ``fenicsx-ldrb`` (see ``main.py``). Writes
   myocardium (at the mechanics form's quadrature points, as ``steps.csv``'s) and the
   minimum and maximum over those points, one row per time both were saved at.
 - ``ecg.csv`` and ``ecg.png``: the twelve-lead pseudo-ECG of the saved ``v``, one row
-  per time ``v`` was saved at. ``beat.ECGRecovery`` on the EP mesh with the calibrated
-  conductivities (``ep_r<n>/calibration.json``) and electrodes placed by beat's heart
-  frame (:data:`ELECTRODES`, :func:`electrode_points`). There is no torso: the medium is
-  infinite and homogeneous, and motion is ignored.
+  per time ``v`` was saved at. ``beat.ECGRecovery`` on the EP mesh with the run's
+  conductivities (``summary.json``'s ``ep_mesh``, or ``ep_r<n>/calibration.json`` for a
+  run that wrote no summary, :func:`run_conductivities`) and electrodes placed by beat's
+  heart frame (:data:`ELECTRODES`, :func:`electrode_points`). There is no torso: the
+  medium is infinite and homogeneous, and motion is ignored.
 - ``transfer.png`` (needs pyvista and imageio): at the saved time nearest the median
   activation time, ``S`` on the EP mesh beside ``input_S`` (what the backend received)
   averaged onto the mechanics P1 space, and ``lmbda_ep`` (what EP holds) beside ``lmbda``,
@@ -333,18 +336,59 @@ def reference_mesh(settings: Mapping[str, Any]) -> dolfinx.mesh.Mesh:
     return reference_geometry(settings)[0]
 
 
-def read_ep(settings: Mapping[str, Any], comm: MPI.Intracomm = MPI.COMM_WORLD):
-    """The run's EP mesh, read from its cache (``ep_r<ep_refine>/``) and the conductivities
-    its calibration holds (S/m, and ``chi`` in 1/m). ``FileNotFoundError`` names a missing
-    cache; post.py never builds it."""
+def ep_levels(settings: Mapping[str, Any]) -> int:
+    """The run's ``--ep-refine``. ``ValueError`` for a run from before the EP mesh existed,
+    whose settings have none."""
+    if "ep_refine" not in settings:
+        raise ValueError(
+            "The run's config.resolved.toml has no ep_refine: it was written before the BiV "
+            "ran EP on a mesh of its own, and this post.py replots only such runs",
+        )
+    return int(settings["ep_refine"])
+
+
+def read_ep(
+    settings: Mapping[str, Any],
+    parent: dolfinx.mesh.Mesh,
+    comm: MPI.Intracomm = MPI.COMM_WORLD,
+):
+    """The run's EP mesh, read from its cache (``ep_r<ep_refine>/``) and checked against
+    the run's recipe and ``parent``, the unloaded mechanics mesh it was refined from
+    (:func:`ep_mesh.read_ep_mesh`). ``FileNotFoundError`` names a missing cache, which
+    post.py never builds; ``ValueError`` a cache that is not the run's, or a run from
+    before the EP mesh existed (:func:`ep_levels`)."""
     from circulation_biv import ep_mesh as ep_mesh_module
     from circulation_biv import main as biv
 
-    levels = int(settings["ep_refine"])
-    folder = biv.ep_mesh_folder(levels)
-    ep = ep_mesh_module.read_ep_mesh(folder, comm, levels=levels)
-    calibration = json.loads((folder / biv.CALIBRATION_FILE).read_text())
-    return ep, calibration["conductivities"]
+    levels = ep_levels(settings)
+    recipe = settings["ep"]["mesh"]
+    return ep_mesh_module.read_ep_mesh(
+        biv.ep_mesh_folder(levels),
+        comm,
+        levels=levels,
+        ldrb_angles=recipe["fibres"]["ldrb_angles"],
+        layer_sizes=(recipe["layers"]["endo_size"], recipe["layers"]["epi_size"]),
+        parent=parent,
+    )
+
+
+def run_conductivities(
+    settings: Mapping[str, Any],
+    ep_mesh: Mapping[str, Any] | None,
+) -> dict[str, float]:
+    """The conductivities the run used (S/m, and ``chi`` in 1/m): its ``summary.json``'s
+    ``ep_mesh``, else, for a run that wrote no summary, the calibration cache
+    (``ep_r<ep_refine>/calibration.json``). ``FileNotFoundError`` if neither has them."""
+    if ep_mesh is not None and "conductivities" in ep_mesh:
+        return dict(ep_mesh["conductivities"])
+    from circulation_biv import main as biv
+
+    path = biv.ep_mesh_folder(ep_levels(settings)) / biv.CALIBRATION_FILE
+    if not path.exists():
+        raise FileNotFoundError(
+            f"The run's summary.json records no conductivities and {path} does not exist",
+        )
+    return dict(json.loads(path.read_text())["conductivities"])
 
 
 def result_functions(
@@ -769,9 +813,16 @@ def main(argv: list[str] | None = None) -> None:
     folder: Path = args.output_dir
 
     settings = read_resolved_settings(folder / "config.resolved.toml")
+    summary_file = folder / "summary.json"
+    ep_mesh = json.loads(summary_file.read_text()).get("ep_mesh") if summary_file.exists() else None
+    from circulation_biv import main as biv
+
     try:
+        ep_levels(settings)  # before the mesh is read
         mesh, x_ed = reference_geometry(settings)
-        ep, conductivities = read_ep(settings)
+        ep = read_ep(settings, mesh)
+        conductivities = run_conductivities(settings, ep_mesh)
+        anterior_point = biv.pv_point(biv.GEODIR)
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(str(error)) from error
     log = read_log(folder / "log.csv")
@@ -782,8 +833,6 @@ def main(argv: list[str] | None = None) -> None:
     ep_funcs = saved_names(folder, ep_functions(settings, ep))
     ep_saved = read_results(folder, ep_funcs)
 
-    from circulation_biv import main as biv
-
     frame = beat.activation_sequence.HeartFrame.from_facet_tags(
         ep.mesh,
         ep.facet_tags,
@@ -791,7 +840,7 @@ def main(argv: list[str] | None = None) -> None:
         rv=ep.markers["RV"][0],
         epi=ep.markers["EPI"][0],
         base=ep.markers["BASE"][0],
-        anterior_point=biv.pv_point(biv.GEODIR),
+        anterior_point=anterior_point,
     )
 
     post_dir = folder / "post"
@@ -800,8 +849,6 @@ def main(argv: list[str] | None = None) -> None:
     columns = {key: np.array([row[key] for row in log]) for key in log[0]}
     unloading_file = folder / "unloading.json"
     unloading = json.loads(unloading_file.read_text()) if unloading_file.exists() else None
-    summary_file = folder / "summary.json"
-    ep_mesh = json.loads(summary_file.read_text()).get("ep_mesh") if summary_file.exists() else None
     # v is read once: the activation times and the ECG both take it.
     v_times = sorted(ep_saved.get("v", {}))
     v_rows = [ep_saved["v"][t] for t in v_times]
