@@ -601,7 +601,7 @@ def test_composed_physics_holds_the_calibration_and_differs_from_the_hand_made_f
     hand_made = slab.physics(slab.parse_args(["--odefile", str(_odefile())]))
     model = composed["cell_model"]
     assert model["source"] == "composed" and model["split"] == "zeta"
-    assert model["land_calibration"] == slab.LAND_CALIBRATION
+    assert model["land_calibration"] == sys.modules["odefiles.composed"].LAND_CALIBRATION
     assert model["initial_states"] == {"B": 1.0}
     assert hand_made["cell_model"] == {"source": "file"}
     assert physics_hash(composed) != physics_hash(hand_made)
