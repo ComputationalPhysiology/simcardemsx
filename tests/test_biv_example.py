@@ -6,6 +6,7 @@ mesh cache, the code generation or the problem: the refusals are checked with th
 builders replaced by ones that fail if called.
 """
 
+import hashlib
 import importlib
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ sys.path.insert(0, str(EXAMPLES))
 try:
     biv = importlib.import_module("circulation_biv.main")
     post = importlib.import_module("circulation_biv.post")
+    composed = importlib.import_module("odefiles.composed")
 finally:
     sys.path.remove(str(EXAMPLES))
 
@@ -130,6 +132,38 @@ def test_refuses_a_restart_without_a_checkpoint_before_building(tmp_path, no_bui
         biv.main(["--t-end", "4", "--restart", "--outdir", str(tmp_path)])
     assert "No checkpoint to restart from" in str(refusal.value)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_physics_holds_the_composed_cell_model(tmp_path, monkeypatch):
+    """The physics hold the composed zeta split's settings and its ``.ode`` by name and
+    sha256, whatever its path (a stand-in file here, so no network)."""
+    fake = tmp_path / "torord_land_zeta.ode"
+    fake.write_text("# stand-in\n")
+    monkeypatch.setattr(composed, "torord_land", lambda split: fake)
+    physics = _physics()
+    assert physics["cell_model"] == composed.cell_model_settings("zeta")
+    assert physics["odefile"] == {
+        "name": "torord_land_zeta.ode",
+        "sha256": hashlib.sha256(fake.read_bytes()).hexdigest(),
+    }
+
+
+def test_tref_scales_the_land_calibration():
+    parameters = biv.land_parameters(3.0)
+    assert parameters["Tref"] == 3 * composed.LAND_CALIBRATION["Tref"]
+    others = {key: value for key, value in parameters.items() if key != "Tref"}
+    assert others == {k: v for k, v in composed.LAND_CALIBRATION.items() if k != "Tref"}
+
+
+def test_refuses_to_run_without_odezoo_before_building(tmp_path, no_build, monkeypatch):
+    """A first run without odezoo ends with the install note before anything is built
+    or written (Review Focus 3)."""
+    monkeypatch.setattr(composed, "odezoo", None)
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+    with pytest.raises(SystemExit, match="odezoo"):
+        biv.main(["--t-end", "4", "--outdir", str(outdir)])
+    assert list(outdir.iterdir()) == []
 
 
 def test_valve_open_intervals():

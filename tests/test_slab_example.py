@@ -625,7 +625,7 @@ def test_composed_split_without_odezoo_exits_with_the_reason(monkeypatch):
     with the reason before anything is built, as ``prepare_run``'s refusals do."""
     slab = _import("main")
     args = slab.parse_args(["--split", "cai"])
-    monkeypatch.setattr(slab.composition, "odezoo", None)
+    monkeypatch.setattr(sys.modules["odefiles.composed"], "odezoo", None)
     with pytest.raises(SystemExit, match="pip install odezoo"):
         slab.physics(args)
     monkeypatch.undo()
@@ -633,7 +633,7 @@ def test_composed_split_without_odezoo_exits_with_the_reason(monkeypatch):
     def offline(split):
         raise RuntimeError("odezoo could not fetch the model torord_dyn_cl: no network")
 
-    monkeypatch.setattr(slab, "torord_land", offline)
+    monkeypatch.setattr(sys.modules["odefiles.composed"], "torord_land", offline)
     with pytest.raises(SystemExit, match="Cannot compose the cai split: .*no network"):
         slab.physics(args)
 

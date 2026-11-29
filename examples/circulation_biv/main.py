@@ -23,10 +23,12 @@ The set-up follows the demo:
 
 EP runs on the same mesh, on P1, with ToR-ORd's own cellular stimulus (every point
 fires at ``t = 0``, period 1000 ms, the circuit's beat). Mechanics steps are 2 ms, EP
-steps 0.05 ms. Land's ``Tref`` is the ``.ode``'s 120 kPa times ``--tref``, by default
-3, physcardems' eLife calibration. At the ``.ode``'s own ``Tref`` (``--tref 1``) the
-LV's isovolumic peak stays about 2 mmHg below aortic pressure and it does not eject
-in the first beat; the RV does.
+steps 0.05 ms. The cell model is ToR-ORd + Land composed from odezoo and split in two at
+the zeta states (``examples/odefiles/composed.py``, as the slab's default). Land's
+calibration is :data:`odefiles.composed.LAND_CALIBRATION` with ``Tref`` multiplied by
+``--tref``, by default 3. At ``--tref 1`` the LV's isovolumic peak stays about 2 mmHg
+below aortic pressure and it does not eject in the first beat; the RV does (measured
+with the earlier hand-made model).
 
 Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.results`):
 
@@ -138,11 +140,17 @@ HERE = Path(__file__).resolve().parent
 # the installed package.
 sys.path.insert(0, str(HERE.parent))
 import demo_io  # noqa: E402
+from odefiles.composed import (  # noqa: E402
+    LAND_CALIBRATION,
+    cell_model_settings,
+    composed_odefile,
+    initial_states,
+    place,
+)
 from scheme_comparison.record import Recorder  # noqa: E402
 
 from circulation_biv.post import plot, summarise  # noqa: E402
 
-ODEFILE = HERE.parent / "odefiles" / "ToRORd_dynCl_endo_zetasplit.ode"
 GEODIR = HERE / "meshes" / "ukb_mean_ed_clipped"
 PRESTRESS_FILE = "prestress_biv.h5"
 
@@ -156,10 +164,11 @@ QUAD_DEGREE = 6
 
 PERIOD = 1000.0  # ms: one beat, the circuit's RR = 1 / HR and ToR-ORd's pacing period
 
-#: The default ``--tref``: physcardems' eLife calibration scales Land's ``Tref`` by 3
-#: (``src/physcardems/parameters.py``, ``LAND_SCALES``). At the ``.ode``'s own ``Tref``
-#: (``--tref 1``) the LV's isovolumic peak stays about 2 mmHg below aortic pressure, so
-#: its aortic valve does not open in the first beat.
+#: The default ``--tref``, the scale of Land's ``Tref`` in ``LAND_CALIBRATION``. physcardems'
+#: eLife calibration scales its ``Tref`` by 3 (``src/physcardems/parameters.py``,
+#: ``LAND_SCALES``). At ``--tref 1`` the LV's isovolumic peak stayed about 2 mmHg below
+#: aortic pressure with the earlier hand-made model, so its aortic valve did not open in
+#: the first beat.
 TREF_SCALE = 3.0
 DT_MECH = 2.0  # ms, the demo's; the default of --dt-mech
 SCHEMES = ("monolithic", "segregated", "stabilized")
@@ -270,8 +279,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--tref",
         type=float,
         default=TREF_SCALE,
-        help="Scale of Land's Tref, the .ode's 120 kPa (default: %(default)s, physcardems' "
-        "eLife calibration). At 1 the LV does not eject in the first beat.",
+        help="Scale of Land's Tref in the composed model's calibration, 120 kPa (default: "
+        "%(default)s, physcardems' eLife scale).",
     )
     parser.add_argument(
         "--save-every",
@@ -323,6 +332,19 @@ def _file(path: Path) -> dict[str, str]:
     return {"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
+def model_odefile() -> Path:
+    """The ``.ode`` file the run reads: the composed ToR-ORd + Land zeta split, written
+    into ``examples/odefiles/composed/``. Raises ``SystemExit`` with the reason if odezoo
+    is missing or cannot fetch the models."""
+    return composed_odefile("zeta")
+
+
+def land_parameters(tref: float) -> dict[str, float]:
+    """Land's calibration for ToR-ORd (:data:`odefiles.composed.LAND_CALIBRATION`) with
+    ``Tref`` multiplied by ``tref`` (the ``--tref`` scale)."""
+    return {**LAND_CALIBRATION, "Tref": tref * LAND_CALIBRATION["Tref"]}
+
+
 def material_parameters() -> dict[str, dict[str, Any]]:
     """The mechanics' material as :func:`cardiac_model` gives it to pulse, as
     ``pulse.Variable``s: Holzapfel-Ogden's transversely isotropic parameters, the
@@ -344,8 +366,9 @@ def circuit_parameters(period_ms: float) -> dict[str, float]:
 
 
 def model_settings() -> dict[str, Any]:
-    """The model as the run reads it, as plain values: EP's time step, the beat's
-    period, the geometry (the atlas shape, mesh size, base normal, fibres and units),
+    """The model as the run reads it, as plain values: the cell model
+    (:func:`odefiles.composed.cell_model_settings`), EP's time step, the beat's period,
+    the geometry (the atlas shape, mesh size, base normal, fibres and units),
     EP (its ODE space and parameters, conductivities, chi and C_m), the mechanics
     (spaces, quadrature degree, material in SI base units, boundary conditions and
     density), the circuit (its ``.ode`` file by name and sha256, the components
@@ -358,6 +381,7 @@ def model_settings() -> dict[str, Any]:
     """
     material = material_parameters()
     return {
+        "cell_model": cell_model_settings("zeta"),
         "dt_ep": DT_EP,
         "period_ms": PERIOD,
         "geometry": {
@@ -450,7 +474,8 @@ def settings(args: argparse.Namespace) -> dict[str, Any]:
     arguments = {
         key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()
     }
-    arguments["odefile"] = {"path": str(ODEFILE), **_file(ODEFILE)}
+    odefile = model_odefile()
+    arguments["odefile"] = {"path": str(odefile), **_file(odefile)}
     return {**arguments, **model_settings()}
 
 
@@ -775,9 +800,13 @@ def make_ep_solver(
     run_settings: Mapping[str, Any],
     ep_mode: str = "synchronous",
     t_a: dolfinx.fem.Function | None = None,
+    land: Mapping[str, float] | None = None,
 ) -> beat.SplittingSolver:
     """beat's monodomain splitting solver on ``ode_space``'s mesh (in metres), with
     ``ode_space`` (P1) as its ODE space.
+
+    ``land`` is Land's calibration as the EP half declares it (``place(...)["ep"]``),
+    added to the ``.ode``'s parameters, and the composed model's initial states are set.
 
     ``ep_mode`` ``re+`` and ``re-`` set ``i_Stim_Amplitude`` to 0 and wrap the ODE solver
     in :class:`beat.reaction_eikonal.FootCurrentODESolver` on the activation times
@@ -812,8 +841,11 @@ def make_ep_solver(
     )
     v_ode = dolfinx.fem.Function(ode_space)
     num_points = v_ode.x.array.size
-    states = np.tile(ep_module.init_state_values()[:, None], (1, num_points))
-    ode_parameters = dict(ep["ode_parameters"])
+    states = np.tile(
+        ep_module.init_state_values(**initial_states(ep_module))[:, None],
+        (1, num_points),
+    )
+    ode_parameters = {**ep["ode_parameters"], **(land or {})}
     if ep_mode != "synchronous":
         ode_parameters["i_Stim_Amplitude"] = 0.0
     parameters = np.tile(
@@ -987,7 +1019,9 @@ def main(argv: list[str] | None = None):
     # ---------------------------------------------------------
     # 1. Generated ODE code
     # ---------------------------------------------------------
-    modules = load_ode_modules(ODEFILE, HERE / "generated_odes" / ODEFILE.stem)
+    odefile = model_odefile()
+    modules = load_ode_modules(odefile, HERE / "generated_odes" / odefile.stem)
+    land = place(land_parameters(args.tref), modules)
 
     # ---------------------------------------------------------
     # 2. Geometry and the operating point
@@ -1035,16 +1069,21 @@ def main(argv: list[str] | None = None):
     # ---------------------------------------------------------
     # 3. The coupled mechanics problem
     # ---------------------------------------------------------
-    tref = modules.mechanics.init_parameter_values()[modules.mechanics.parameter["Tref"]]
     backend = GeneratedActivation(
         modules.mechanics,
         geometry.mesh,
         f0,
         quadrature_degree=mechanics_settings["quadrature_degree"],
-        parameters={"Tref": args.tref * float(tref)},
+        parameters=land["mechanics"],
         scheme=args.scheme,
     )
-    logger.info(f"Tref = {args.tref} x {float(tref)} kPa")
+    logger.info(f"Tref = {args.tref} x {LAND_CALIBRATION['Tref']} Pa")
+    if "B" in modules.mechanics.state:
+        # Land starts with its crossbridges unbound.
+        num_states = len(modules.mechanics.state)
+        states_prev = backend.states_prev.x.array.reshape(-1, num_states)
+        for name, value in initial_states(modules.mechanics).items():
+            states_prev[:, modules.mechanics.state[name]] = value
     circuit = GotranxCirculation(
         ode_file=regazzoni2020.ODE_FILE,
         parameters=circulation_settings["parameters"],
@@ -1117,6 +1156,7 @@ def main(argv: list[str] | None = None):
         run_settings,
         args.ep_mode,
         t_a,
+        land["ep"],
     )
     ode = dolfin_ode_solver(ep_solver)  # the wrapped ODE solver under reaction-eikonal EP
     clock = CirculationClock(
