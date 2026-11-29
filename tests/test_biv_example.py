@@ -559,3 +559,12 @@ def test_mechanics_states_must_start_at_their_defaults():
             full,
             mechanics,
         )
+
+
+def test_log_has_the_transfer_columns():
+    names = ["S", "W", "Zs", "Zw", "lmbda"]
+    fields = biv.log_fields(["V_LA"], names)
+    columns = [f"{n}_mean_{side}" for n in names for side in ("ep", "mech")]
+    assert [c for c in fields if c in columns] == columns
+    assert fields.index("Ta_mean_kPa") < fields.index(columns[0])
+    assert fields.index(columns[-1]) < fields.index("newton_iterations")

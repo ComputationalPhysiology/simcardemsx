@@ -205,3 +205,36 @@ def test_build_ep_mesh_on_a_cube(tmp_path):
     for name in ("f0", "s0", "n0"):
         length = np.linalg.norm(getattr(ep, name).x.array.reshape(-1, 3), axis=1)
         np.testing.assert_allclose(length, 1.0, atol=1e-10)
+
+
+def test_backward_transfer_conserves_the_mean_on_nested_meshes():
+    """What ``TransferPlan.backward`` does (average onto coarse P1, interpolate onto fine
+    P1) keeps the volume integral, on a nested pair."""
+    import basix.ufl
+    import ufl
+
+    from simcardemsx.averaging import make_averager
+
+    coarse, ft, ct = _cube()
+    fine, _, _ = ep_mesh.refine_nested(coarse, ft, ct, 1)
+    degree = 6
+    Q = dolfinx.fem.functionspace(
+        coarse,
+        basix.ufl.quadrature_element(coarse.basix_cell(), value_shape=(), degree=degree),
+    )
+    q = dolfinx.fem.Function(Q)
+    x = ufl.SpatialCoordinate(coarse)
+    expr = dolfinx.fem.Expression(1 + x[0] + x[1] ** 2, Q.element.interpolation_points)
+    q.interpolate(expr)
+
+    P1c = dolfinx.fem.functionspace(coarse, ("Lagrange", 1))
+    P1f = dolfinx.fem.functionspace(fine, ("Lagrange", 1))
+    averaged = dolfinx.fem.Function(P1c)
+    make_averager(q, averaged)()
+    received = dolfinx.fem.Function(P1f)
+    TransferOperator(V_source=P1c, V_target=P1f).interpolate(averaged, received)
+
+    dxq = ufl.Measure("dx", domain=coarse, metadata={"quadrature_degree": degree})
+    expected = dolfinx.fem.assemble_scalar(dolfinx.fem.form(q * dxq))
+    got = dolfinx.fem.assemble_scalar(dolfinx.fem.form(received * ufl.dx))
+    assert got == pytest.approx(expected, rel=1e-12)

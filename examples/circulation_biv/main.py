@@ -47,14 +47,18 @@ Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
 - ``config.resolved.toml``: :func:`settings`, rewritten by every run, fresh or restarted.
 - ``results.h5``: EP's ``v`` and ``cai`` (P1) every ``--save-every-ep`` ms, and ``u``,
   ``lmbda``, ``tension_kPa`` and ``stiffness_kPa`` (the last three on the backend's
-  quadrature points) every ``--save-every`` ms, all from t = 0.
+  quadrature points) every ``--save-every`` ms, all from t = 0. Every ``--save-every``
+  also saves what crosses: each forward name (``S``, ``W``) on the EP mesh,
+  ``input_<name>`` (what the backend received) and ``lmbda_ep`` (the stretch EP holds).
 - ``log.csv``: one row at ``t = 0`` and one after each mechanics step, appended as the
   run goes. ``V_*_mL`` are the 3D cavity volumes ``V(u)`` and ``p_*_mmHg`` the cavity
   pressures; the ``circuit_*`` columns are every circuit state in the circuit's own
   units (``V_*`` mL, ``p_*`` mmHg, ``Q_*`` mL/s); ``total_volume_mL`` is the total
   blood volume with the 3D cavity volumes in place of the circuit's ``V_LV``/``V_RV``
   and ``conservation_drift`` its relative change since ``t = 0``; ``Ta_mean_kPa`` is
-  the volume mean of the backend's ``active_tension``; ``newton_iterations`` is 0 at
+  the volume mean of the backend's ``active_tension``; ``<name>_mean_ep`` and
+  ``<name>_mean_mech`` are each crossing's volume mean on the EP mesh and on the
+  mechanics mesh (the transfer's evidence); ``newton_iterations`` is 0 at
   ``t = 0``, where nothing is solved.
 - ``restart.h5`` and ``restart.json``: a checkpoint every ``--checkpoint-every`` ms and
   at the end of the run, with the scheme comparison's ``restart_recorder_<t>.npz``.
@@ -1224,9 +1228,20 @@ def eikonal_activation(ep: ep_mesh.EPMesh, run_settings: Mapping[str, Any]) -> d
 # ---------------------------------------------------------------------------
 
 
-def log_fields(circuit_states: Sequence[str]) -> tuple[str, ...]:
+def transfer_names(crossings: Any) -> tuple[str, ...]:
+    """What crosses between EP and the backend, from the controller's resolved crossings:
+    the forward names, the backward names, and ``lmbda`` if it goes back to EP."""
+    return (
+        *crossings.forward,
+        *crossings.backward,
+        *(("lmbda",) if crossings.stretch_to_ep else ()),
+    )
+
+
+def log_fields(circuit_states: Sequence[str], transfer: Sequence[str] = ()) -> tuple[str, ...]:
     """``log.csv``'s columns, with a ``circuit_<name>`` column per circuit state, in the
-    circuit's order."""
+    circuit's order, and ``<name>_mean_ep``/``<name>_mean_mech`` per crossing in
+    ``transfer`` (:class:`TransferMeans`)."""
     return (
         "t_ms",
         *(f"V_{c}_mL" for c in CHAMBERS),
@@ -1235,8 +1250,84 @@ def log_fields(circuit_states: Sequence[str]) -> tuple[str, ...]:
         "total_volume_mL",
         "conservation_drift",
         "Ta_mean_kPa",
+        *(f"{name}_mean_{side}" for name in transfer for side in ("ep", "mech")),
         "newton_iterations",
     )
+
+
+class TransferMeans:
+    """The volume mean of each crossing on both meshes, as ``<name>_mean_ep`` and
+    ``<name>_mean_mech``: the evidence that the transfer between the fine EP mesh and the
+    coarse mechanics mesh keeps what crosses.
+
+    EP's side is the mean over the EP mesh of what EP holds: the forward names as
+    ``missing_values()`` hands them over, the backward names in ``ode.missing_variables``
+    and ``lmbda`` in ``ode.parameters``. The mechanics' side is the mean of
+    ``backend.inputs`` or ``backend.outputs`` over the mechanics mesh, at ``mech_dx``.
+    The names are the controller's resolved crossings'.
+    """
+
+    def __init__(
+        self,
+        controller: SimulationController,
+        ep_module: Any,
+        ep: ep_mesh.EPMesh,
+        backend: Any,
+        mech_dx: Any,
+    ):
+        self.controller = controller
+        plan = controller.plan
+        self.plan = plan
+        self.ep_module = ep_module
+        self.names = transfer_names(plan.crossings)
+        V = plan.ode.v_ode.function_space
+        self.field = dolfinx.fem.Function(V)
+        comm = ep.mesh.comm
+        self.comm = comm
+        self.ep_form = dolfinx.fem.form(self.field * ufl.dx(domain=ep.mesh))
+        self.ep_volume = comm.allreduce(
+            dolfinx.fem.assemble_scalar(dolfinx.fem.form(ufl.as_ufl(1.0) * ufl.dx(domain=ep.mesh))),
+            op=MPI.SUM,
+        )
+        mech_mesh = backend.space.mesh
+        self.mech_forms = {}
+        for name in self.names:
+            source = (
+                backend.inputs[name] if name in plan.crossings.forward else backend.outputs[name]
+            )
+            self.mech_forms[name] = dolfinx.fem.form(source * mech_dx)
+        self.mech_volume = mech_mesh.comm.allreduce(
+            dolfinx.fem.assemble_scalar(dolfinx.fem.form(ufl.as_ufl(1.0) * mech_dx)),
+            op=MPI.SUM,
+        )
+
+    def ep_values(self, name: str) -> np.ndarray:
+        """The EP side's row for ``name``, one value per point of the EP ODE space."""
+        plan, ode, module = self.plan, self.plan.ode, self.ep_module
+        if name in plan.crossings.forward:
+            args = [self.controller.t, ode.values, ode.parameters]
+            if plan.crossings.backward:
+                args.append(ode.missing_variables)
+            return module.missing_values(*args)[module.provides[name]]
+        if name == "lmbda":
+            assert ode.parameters is not None
+            return ode.parameters[module.parameter["lmbda"]]
+        assert ode.missing_variables is not None
+        return ode.missing_variables[module.missing[name]]
+
+    def __call__(self) -> dict[str, float]:
+        row: dict[str, float] = {}
+        for name in self.names:
+            self.field.x.array[:] = self.ep_values(name)
+            row[f"{name}_mean_ep"] = (
+                self.comm.allreduce(dolfinx.fem.assemble_scalar(self.ep_form), op=MPI.SUM)
+                / self.ep_volume
+            )
+            row[f"{name}_mean_mech"] = (
+                self.comm.allreduce(dolfinx.fem.assemble_scalar(self.mech_forms[name]), op=MPI.SUM)
+                / self.mech_volume
+            )
+        return row
 
 
 # ---------------------------------------------------------------------------
@@ -1547,7 +1638,8 @@ def main(argv: list[str] | None = None):
     # The recorder's rows and snapshots are restored with the rest of the run.
     checkpointer = Checkpointer(controller, outdir, physics=run_physics, extra=[recorder])
     results = ResultsWriter(outdir)
-    log = CsvLog(outdir / "log.csv", log_fields(circuit.state_names))
+    transfer = TransferMeans(controller, modules.ep, ep, backend, geometry.dx)
+    log = CsvLog(outdir / "log.csv", log_fields(circuit.state_names, transfer.names))
     newton_its = 0
 
     timings = {"ep_ode_s": 0.0, "ep_pde_s": 0.0, "mech_s": 0.0}
@@ -1609,6 +1701,7 @@ def main(argv: list[str] | None = None):
         row["Ta_mean_kPa"] = (
             comm.allreduce(dolfinx.fem.assemble_scalar(tension_form), op=MPI.SUM) / myocardium
         )
+        row |= transfer()
         row["newton_iterations"] = newton_iterations
         return row
 
@@ -1629,6 +1722,27 @@ def main(argv: list[str] | None = None):
         "stiffness_kPa": backend.stiffness_kPa,
     }
 
+    # What crosses, saved every --save-every: each forward name on the EP mesh (as
+    # missing_values() hands it over), what the backend received (input_<name>) and the
+    # lambda EP holds.
+    crossing_fields = {
+        **{
+            name: dolfinx.fem.Function(ep_ode_space, name=name)
+            for name in controller.plan.crossings.forward
+        },
+        **{f"input_{name}": backend.inputs[name] for name in controller.plan.crossings.forward},
+    }
+    if controller.plan.crossings.stretch_to_ep:
+        crossing_fields["lmbda_ep"] = dolfinx.fem.Function(ep_ode_space, name="lmbda_ep")
+
+    def save_crossings(t: float) -> None:
+        for name, f in crossing_fields.items():
+            if name == "lmbda_ep":
+                f.x.array[:] = transfer.ep_values("lmbda")
+            elif not name.startswith("input_"):
+                f.x.array[:] = transfer.ep_values(name)
+        results.write(t, crossing_fields)
+
     def save_ep(t: float) -> None:
         for name, f in ep_fields.items():
             f.x.array[:] = ode.values[ep_rows[name]]
@@ -1637,6 +1751,7 @@ def main(argv: list[str] | None = None):
     def write_initial() -> None:
         save_ep(controller.t)
         results.write(controller.t, mechanics_fields)
+        save_crossings(controller.t)
         log_step(controller.t, 0)
 
     # A refused or failed restore leaves the folder as it was: nothing below it, neither
@@ -1647,7 +1762,7 @@ def main(argv: list[str] | None = None):
         log,
         results,
         restart=args.restart,
-        result_names=[*EP_RESULTS, *MECHANICS_RESULTS],
+        result_names=[*EP_RESULTS, *MECHANICS_RESULTS, *crossing_fields],
         write_initial=write_initial,
     )
     rows.extend(resumed)
@@ -1666,6 +1781,7 @@ def main(argv: list[str] | None = None):
         row = log_step(t, newton_iterations)
         if step % save_every == 0:
             results.write(t, mechanics_fields)
+            save_crossings(t)
         if step % 25 == 0 or step == 1:
             logger.info(
                 f"t={t:6.1f} ms  LV {row['V_LV_mL']:6.1f} mL {row['p_LV_mmHg']:6.1f} mmHg  "
