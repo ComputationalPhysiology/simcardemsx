@@ -8,6 +8,7 @@ every test reads a stand-in for the composed cell model's ``.ode`` file
 (:func:`offline_cell_model`).
 """
 
+import copy
 import dataclasses
 import hashlib
 import importlib
@@ -125,6 +126,120 @@ def test_circuit_period_goes_in_before_flattening():
     parameters = _physics()["circulation"]["parameters"]
     assert parameters["RR"] == biv.PERIOD / 1000.0
     assert biv.circuit_parameters(500.0)["RR"] == 0.5
+
+
+#: End-diastolic volumes (m^3) of the order of the BiV's.
+EDV = {"LV": 123.49e-6, "RV": 97.40e-6}
+
+
+def test_physics_records_how_pulse_unloads():
+    """:data:`UNLOADING` is in the physics, so a checkpoint written under a pulse that
+    measured the cavities from the origin, or prestressed with the fibres as the
+    reference's, is refused."""
+    assert _physics()["initial_state"]["unloading"] == biv.UNLOADING
+
+
+def test_operating_point_fingerprint_survives_the_resolved_settings(tmp_path):
+    """``main`` fingerprints the operating point from :func:`settings`, ``post.py`` from
+    ``config.resolved.toml``: the TOML's round trip must not change it."""
+    from simcardemsx.results import read_resolved_settings, write_resolved_settings
+
+    run_settings = biv.settings(biv.parse_args([]))
+    write_resolved_settings(tmp_path / "config.resolved.toml", run_settings)
+    read_back = read_resolved_settings(tmp_path / "config.resolved.toml")
+    assert biv.operating_point_fingerprint(EDV, read_back) == biv.operating_point_fingerprint(
+        EDV,
+        run_settings,
+    )
+
+
+def test_operating_point_fingerprint_moves_with_its_inputs(monkeypatch):
+    """The end-diastolic volumes, :data:`UNLOADING` and the material move the
+    fingerprint; ``--tref``, which neither the circuit alone nor the passive prestress
+    reads, does not, so the ``Tref`` sweep shares one operating point."""
+    run_settings = biv.settings(biv.parse_args([]))
+    fingerprint = biv.operating_point_fingerprint(EDV, run_settings)
+    assert biv.operating_point_fingerprint({**EDV, "LV": 108.9e-6}, run_settings) != fingerprint
+    assert (
+        biv.operating_point_fingerprint(EDV, biv.settings(biv.parse_args(["--tref", "6"])))
+        == fingerprint
+    )
+
+    stiffer = copy.deepcopy(run_settings)
+    stiffer["mechanics"]["material"]["HolzapfelOgden"]["a_f"] *= 2
+    assert biv.operating_point_fingerprint(EDV, stiffer) != fingerprint
+
+    monkeypatch.setattr(biv, "UNLOADING", {**biv.UNLOADING, "fibres": "as the reference's"})
+    assert biv.operating_point_fingerprint(EDV, biv.settings(biv.parse_args([]))) != fingerprint
+
+
+def test_a_stale_operating_point_is_discarded(tmp_path):
+    """A cache without the record (one written by pulse 0.11.1, say) or with another
+    fingerprint loses the circuit's state, its standalone output and the prestress, and
+    nothing else; one with the run's fingerprint is kept."""
+
+    def populate():
+        (tmp_path / "circ_state.json").write_text("{}")
+        (tmp_path / biv.PRESTRESS_FILE).write_bytes(b"not read")
+        (tmp_path / "regazzoni_standalone").mkdir(exist_ok=True)
+        (tmp_path / "steady_states").mkdir(exist_ok=True)
+
+    populate()
+    assert biv.discard_stale_operating_point(tmp_path, "run")
+    assert [path.name for path in tmp_path.iterdir()] == ["steady_states"]
+
+    populate()
+    biv.write_operating_point(tmp_path, "run")
+    assert not biv.discard_stale_operating_point(tmp_path, "run")
+    assert (tmp_path / biv.PRESTRESS_FILE).exists()
+
+    assert biv.discard_stale_operating_point(tmp_path, "another run")
+    assert [path.name for path in tmp_path.iterdir()] == ["steady_states"]
+    # Nothing left to discard.
+    assert not biv.discard_stale_operating_point(tmp_path, "another run")
+
+
+def test_post_refuses_an_operating_point_that_is_not_the_runs(tmp_path):
+    """``post.py`` never recomputes the cache, so it refuses one without the record or
+    with another fingerprint, which ``post.main`` turns into ``SystemExit``."""
+    with pytest.raises(FileNotFoundError, match=biv.OPERATING_POINT_FILE):
+        biv.check_operating_point(tmp_path, "run")
+    biv.write_operating_point(tmp_path, "run")
+    biv.check_operating_point(tmp_path, "run")
+    with pytest.raises(ValueError, match="other inputs"):
+        biv.check_operating_point(tmp_path, "another run")
+
+
+def test_log_volumes_are_closed_by_the_lid_not_measured_from_the_origin():
+    """``log.csv``'s cavity volumes (:func:`cavity_volume_forms`) are pulse's volumes of
+    the cavities it couples, closed by a flat lid. Here a unit box open at its top, at
+    z = 2: closed by the lid its volume is 1, measured from the origin 1/3 (the
+    deprecated ``volume_form`` without a marker, which the log used under pulse 0.11.1's
+    convention)."""
+    from mpi4py import MPI
+
+    import dolfinx
+    import pulse
+
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
+    mesh.geometry.x[:, 2] += 1.0
+    # Every boundary facet but the top's (a facet is the top's if its midpoint is).
+    boundary = dolfinx.mesh.locate_entities_boundary(mesh, 2, lambda x: np.full(x.shape[1], True))
+    midpoints = dolfinx.mesh.compute_midpoints(mesh, 2, boundary)
+    facets = boundary[~np.isclose(midpoints[:, 2], 2.0)]
+    facet_tags = dolfinx.mesh.meshtags(mesh, 2, facets, np.full(len(facets), 1, dtype=np.int32))
+    geometry = pulse.HeartGeometry(
+        mesh=mesh,
+        facet_tags=facet_tags,
+        markers={"LV": (1, 2), "RV": (1, 2)},
+    )
+    u = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("P", 1, (3,))))
+    # A rigid translation in the lid's plane, which no cavity volume may see.
+    u.interpolate(lambda x: np.vstack([np.full(x.shape[1], 0.1), np.zeros((2, x.shape[1]))]))
+    for c, form in biv.cavity_volume_forms(geometry, u).items():
+        volume = dolfinx.fem.assemble_scalar(form)
+        assert volume == pytest.approx(geometry.volume(c, u=u), rel=1e-12)
+        assert abs(volume) == pytest.approx(1.0, rel=1e-12)
 
 
 @pytest.fixture

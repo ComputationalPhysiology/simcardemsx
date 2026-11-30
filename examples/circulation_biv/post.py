@@ -313,7 +313,8 @@ def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, 
     unloaded ones).
 
     Raises ``FileNotFoundError``, naming the cache, if the mesh or the prestress is not
-    in it.
+    in it, and ``ValueError`` if the cached operating point is not the run's
+    (``main.check_operating_point``).
     """
     from circulation_biv import main as biv
 
@@ -325,9 +326,12 @@ def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, 
         )
     comm = MPI.COMM_WORLD
     _, geometry = biv.load_geometry(biv.GEODIR, comm, settings)
+    EDV = {c: comm.allreduce(geometry.volume(c), op=MPI.SUM) for c in biv.CHAMBERS}
+    cachedir = biv.GEODIR / "cache"
+    biv.check_operating_point(cachedir, biv.operating_point_fingerprint(EDV, settings))
     p1 = dolfinx.fem.functionspace(geometry.mesh, ("Lagrange", 1))
     x_ed = p1.tabulate_dof_coordinates().copy()
-    geometry.deform(biv.read_prestress(geometry.mesh, biv.GEODIR / "cache", settings))
+    geometry.deform(biv.read_prestress(geometry.mesh, cachedir, settings))
     return geometry.mesh, x_ed
 
 

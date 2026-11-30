@@ -96,10 +96,11 @@ Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
 - ``unloading.json`` (a fresh run only): the unloaded and end-diastolic volumes, the
   end-diastolic and inflated pressures, and ``reinflation_error_mm``, the largest
   distance between the unloaded mesh displaced by the inflation's ``u`` and the
-  end-diastolic mesh, at the P1 dofs. The volumes are pulse's cavity volumes about the
-  origin, which the base plane misses by 26.5 mm, so they are not the closed cavity
-  volumes, and most of the re-inflation error is the cavity load this makes, not the
-  prestress (:func:`load_geometry`, the README).
+  end-diastolic mesh, at the P1 dofs. The volumes are pulse's, each cavity closed by a
+  flat lid over its opening at the base (:data:`UNLOADING`). The re-inflation error and
+  the gap between the inflated and the end-diastolic pressures are what is left of the
+  prestress's round trip: the P2 displacement on the linear mesh, whose reference
+  ``geometry.deform`` straightens between the vertices (the README).
 - ``timings.json``: this process's wall time in the EP ODE step, the EP PDE step and
   the mechanics solve (as in ``slab``), plus the loop and the
   whole run, ``setup_s`` (the start of ``main`` to the start of the loop) and
@@ -126,13 +127,19 @@ Serial only: the cavity pressures and the circuit's states are read as ``x.array
 which assumes one rank holds them.
 
 The mesh, the circuit's operating point and the prestressed displacement are cached
-under ``meshes/``, keyed only by whether they exist; delete that directory to recompute
-them. So are the EP mesh of each refinement level with its calibrated conductivities
-(``ep_r<n>/``), and the steady states (``cache/steady_states/``, keyed by beat's hash of
-their inputs). The EP mesh records its LDRB angles and layer sizes, and a run refuses a
-cached one whose recipe is not its own, or which is not nested in the unloaded mechanics
-mesh (after a new prestress, say), naming the folder to delete: delete ``ep_r<n>/`` after
-changing the LDRB angles, the layer sizes or the unloaded mesh. The calibration
+under ``meshes/``. The mesh is keyed only by whether it exists; delete that directory
+after changing its size. The operating point (``cache/circ_state.json`` and the
+prestress) records the fingerprint of its inputs in ``cache/operating_point.json``
+(:func:`operating_point_fingerprint`: the end-diastolic volumes, the period, the
+geometry, mechanics, circuit and initial-state settings, :data:`UNLOADING` among them),
+and a run that finds another fingerprint, or none, computes it again, so it needs no
+deleting; ``post.py`` refuses it instead. The EP mesh of each refinement level with its
+calibrated conductivities (``ep_r<n>/``) and the steady states (``cache/steady_states/``,
+keyed by beat's hash of their inputs) are cached there too. The EP mesh records its LDRB
+angles and layer sizes, and a run refuses a cached one whose recipe is not its own, or
+which is not nested in the unloaded mechanics mesh (after a new prestress, say), naming
+the folder to delete: delete ``ep_r<n>/`` after changing the LDRB angles, the layer
+sizes or the unloaded mesh. The calibration
 (``calibration.json``) is keyed by a fingerprint of its inputs, all but Land's ``Tref``,
 which EP does not read, and recomputes itself when they change (:func:`cells.calibrate`),
 so it needs no deleting.
@@ -158,6 +165,7 @@ import hashlib
 import inspect
 import json
 import logging
+import os
 import shutil
 import sys
 import time
@@ -211,6 +219,20 @@ from circulation_biv.post import plot, reinflation_error_mm, summarise  # noqa: 
 
 GEODIR = HERE / "meshes" / "ukb_mean_ed_clipped"
 PRESTRESS_FILE = "prestress_biv.h5"
+#: The record of what the cached operating point (``circ_state.json`` and
+#: :data:`PRESTRESS_FILE`) was computed from (:func:`operating_point_fingerprint`).
+OPERATING_POINT_FILE = "operating_point.json"
+#: How pulse measures and unloads the cavities, from the release ``pyproject.toml``
+#: requires: a cavity open at the base is closed by a flat lid over its opening, wherever
+#: the origin is (pulse 0.12.0), and ``PrestressProblem`` takes the fibres as the
+#: end-diastolic mesh's and pulls them back itself, so the forward problem's are mapped
+#: before ``geometry.deform`` (pulse 0.13.1). Part of the physics and of the operating
+#: point's fingerprint, so neither a checkpoint nor a cache from an earlier pulse is used.
+UNLOADING = {
+    "cavity_volume": "closed by a flat lid over the opening (pulse >= 0.12.0)",
+    "fibres": "end-diastolic, pulled back by PrestressProblem, mapped before deform "
+    "(pulse >= 0.13.1)",
+}
 
 CHAMBERS = ("LV", "RV")
 
@@ -621,6 +643,7 @@ def model_settings() -> dict[str, Any]:
             "prestress_ramp_steps": 20,
             # The steps of the volume-controlled inflation after the unloaded solve.
             "inflation_steps": 19,
+            "unloading": dict(UNLOADING),
         },
     }
 
@@ -721,10 +744,10 @@ def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
     ``.msh``, which is what ``from_folder`` gives back, and the sliding-base condition
     constrains ``u_x`` only.
 
-    As in the demo, the base plane is then at x = 26.5 mm, not through the origin. pulse's
-    cavity volume is the divergence-theorem volume about the origin, so with the LV and RV
-    endocardia open at the base it is not the closed cavity volume, and the cavity load is
-    not a pure pressure (the README quotes the effect). Moving the mesh is a follow-up.
+    As in the demo, the base plane is then at x = 26.5 mm, not through the origin. That
+    does not matter to pulse's cavity volume, which closes each endocardium with a flat
+    lid over its opening (:data:`UNLOADING`), nor to the cavity load, its variation,
+    which the sliding base keeps a pure pressure on the endocardium.
     """
     target = run_settings["geometry"]["base_normal"]
     geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
@@ -809,6 +832,93 @@ def sliding_base(geometry: pulse.HeartGeometry) -> Callable:
 # ---------------------------------------------------------------------------
 
 
+def operating_point_fingerprint(
+    EDV: Mapping[str, float],
+    run_settings: Mapping[str, Any],
+) -> str:
+    """The fingerprint of what the cached operating point is computed from: the
+    end-diastolic volumes (mL, to 12 significant digits) and the settings the circuit's
+    limit cycle, the prestress and the fibres it carries read (the period, the geometry,
+    the mechanics, the circuit and the initial state, :data:`UNLOADING` among them).
+
+    ``run_settings`` is :func:`settings`' or a ``config.resolved.toml`` read back, which
+    give the same fingerprint.
+    """
+    inputs = {
+        "EDV_mL": {c: float(f"{EDV[c] / mL:.12g}") for c in CHAMBERS},
+        **{
+            key: run_settings[key]
+            for key in ("period_ms", "geometry", "mechanics", "circulation", "initial_state")
+        },
+    }
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def discard_stale_operating_point(cachedir: Path, fingerprint: str) -> bool:
+    """Delete the cached operating point (``circ_state.json``, the circuit's standalone
+    output and :data:`PRESTRESS_FILE`) unless :data:`OPERATING_POINT_FILE` records
+    ``fingerprint``, so that :func:`circuit_operating_point` and :func:`prestress`
+    compute it afresh. A cache without the record (written before it existed, or by a
+    run stopped before writing it) is stale. Returns whether anything was deleted."""
+    record = cachedir / OPERATING_POINT_FILE
+    if record.is_file() and json.loads(record.read_text()).get("fingerprint") == fingerprint:
+        return False
+    stale = [
+        path
+        for path in (
+            cachedir / name
+            for name in (
+                OPERATING_POINT_FILE,
+                "circ_state.json",
+                "regazzoni_standalone",
+                PRESTRESS_FILE,
+            )
+        )
+        if path.exists()
+    ]
+    for path in stale:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    if stale:
+        logger.info(
+            f"The cached operating point in {cachedir} was computed from other inputs; "
+            "computing it again",
+        )
+    return bool(stale)
+
+
+def write_operating_point(cachedir: Path, fingerprint: str) -> None:
+    """Record ``fingerprint`` as what the cached operating point was computed from,
+    atomically, once both parts of it are written."""
+    record = cachedir / OPERATING_POINT_FILE
+    tmp = record.with_name(f".{record.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps({"fingerprint": fingerprint}, indent=4) + "\n")
+        os.replace(tmp, record)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def check_operating_point(cachedir: Path, fingerprint: str) -> None:
+    """Refuse a cached operating point other than the run's: ``FileNotFoundError`` if
+    :data:`OPERATING_POINT_FILE` is missing, ``ValueError`` if it records another
+    fingerprint. ``post.py`` reads the cache and never recomputes it."""
+    record = cachedir / OPERATING_POINT_FILE
+    if not record.is_file():
+        raise FileNotFoundError(
+            f"{record} is missing: the cached operating point is not known to be the run's. "
+            "Run main.py, which computes it.",
+        )
+    if json.loads(record.read_text()).get("fingerprint") != fingerprint:
+        raise ValueError(
+            f"The operating point cached in {cachedir} was computed from other inputs than "
+            "this run's (another pulse, mesh or setting): it is not the run's unloaded "
+            "reference.",
+        )
+
+
 def circuit_operating_point(
     EDV: dict[str, float],
     cachedir: Path,
@@ -840,6 +950,21 @@ def circuit_operating_point(
     cached = json.loads(state_file.read_text())
     p_ED = {c: mmHg_to_kPa(cached[f"p_{c}_ED"]) for c in CHAMBERS}
     return {k: float(v) for k, v in cached["state"].items()}, p_ED
+
+
+def cavity_volume_forms(
+    geometry: pulse.HeartGeometry,
+    u: dolfinx.fem.Function,
+) -> dict[str, dolfinx.fem.Form]:
+    """Each cavity's volume ``V(u)``, compiled, as pulse measures the cavity it couples:
+    closed by a flat lid over its opening (:data:`UNLOADING`), which needs the marker.
+    Without it pulse measures from the origin, which the base plane misses by 26.5 mm."""
+    return {
+        c: dolfinx.fem.form(
+            geometry.volume_form(u=u, marker=c) * geometry.ds(geometry.markers[c][0]),
+        )
+        for c in CHAMBERS
+    }
 
 
 def _vector_space(mesh: dolfinx.mesh.Mesh, u_space: str) -> dolfinx.fem.FunctionSpace:
@@ -1507,20 +1632,30 @@ def main(argv: list[str] | None = None):
         f"Mesh end-diastolic volumes: LV {EDV['LV'] / mL:.1f} mL, RV {EDV['RV'] / mL:.1f} mL",
     )
 
+    fingerprint = operating_point_fingerprint(EDV, run_settings)
+    if comm.rank == 0:
+        discard_stale_operating_point(cachedir, fingerprint)
+    comm.barrier()
     circ_state, p_ED = circuit_operating_point(EDV, cachedir, comm, run_settings)
     logger.info(
         f"Circuit end-diastolic pressures: LV {p_ED['LV']:.2f} kPa, RV {p_ED['RV']:.2f} kPa",
     )
 
     u_pre = prestress(geometry, geo, p_ED, cachedir, comm, run_settings)
+    if comm.rank == 0:
+        write_operating_point(cachedir, fingerprint)
+    comm.barrier()
     # The P1 vector space's dof coordinates before and after the unloading, for the
     # re-inflation error (unloading.json).
     V_x = _vector_space(geometry.mesh, "P_1")
     x_ed = V_x.tabulate_dof_coordinates()
-    geometry.deform(u_pre)
-    x_unloaded = V_x.tabulate_dof_coordinates()
+    # The fibres are the end-diastolic mesh's, pulled back to the unloaded one by
+    # F^-1 = I + grad u_pre, which is the gradient on the end-diastolic mesh: mapped
+    # before deform moves it, as PrestressProblem pulls them back (UNLOADING).
     f0 = pulse.utils.map_vector_field(f=geo.f0, u=u_pre, normalize=True, name="f0_unloaded")
     s0 = pulse.utils.map_vector_field(f=geo.s0, u=u_pre, normalize=True, name="s0_unloaded")
+    geometry.deform(u_pre)
+    x_unloaded = V_x.tabulate_dof_coordinates()
 
     # ---------------------------------------------------------
     # 3. EP's mesh, cell states and conductivities
@@ -1770,12 +1905,7 @@ def main(argv: list[str] | None = None):
     # ---------------------------------------------------------
     # 6. Recording
     # ---------------------------------------------------------
-    volume_forms = {
-        c: dolfinx.fem.form(
-            geometry.volume_form(u=problem.u) * geometry.ds(geometry.markers[c][0]),
-        )
-        for c in CHAMBERS
-    }
+    volume_forms = cavity_volume_forms(geometry, problem.u)
     myocardium = comm.allreduce(
         dolfinx.fem.assemble_scalar(dolfinx.fem.form(ufl.as_ufl(1.0) * geometry.dx)),
         op=MPI.SUM,
