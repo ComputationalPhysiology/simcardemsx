@@ -93,21 +93,22 @@ through the origin is a follow-up.
 
 ### The choice of `Tref`
 
-Under Durrer activation the default `--tref` was swept again, since the activation is
-sequential and no longer synchronous. Four runs of 500 ms were made on commit `fa23b9b`
-with the defaults, and the default is the smallest for which both ventricles' valves open
-with a margin (`outflow_margin_mmHg`, the largest `p - p_out`) of at least 5 mmHg. The runs
-ran at the same time, so their wall times are inflated by contention and left out.
+The default `--tref` is the smallest of 3 to 6 for which both ventricles' valves open with
+a margin (`outflow_margin_mmHg`, the largest `p - p_out`) of at least 5 mmHg in the first
+beat under Durrer activation. Four runs of 500 ms were made on commit `081336d` with the
+defaults and pulse 0.13.1. The runs ran at the same time, so their wall times are inflated
+by contention and left out.
 
 | `--tref` | LV margin (mmHg) | RV margin (mmHg) | LV peak (mmHg) | RV peak (mmHg) |
 | --- | --- | --- | --- | --- |
-| 3 | 4.999 | 4.756 | 105.5 | 24.1 |
-| **4** | **5.663** | **5.183** | **108.7** | **24.6** |
-| 5 | 6.137 | 5.482 | 110.6 | 24.9 |
-| 6 | 6.497 | 5.707 | 111.8 | 25.1 |
+| **3** | **5.187** | **5.423** | **110.2** | **25.4** |
+| 4 | 5.917 | 5.958 | 114.3 | 26.0 |
+| 5 | 6.446 | 6.336 | 116.7 | 26.4 |
+| 6 | 6.848 | 6.624 | 118.3 | 26.7 |
 
-Both ventricles eject under all four. 3 is physcardems' eLife scale. Under it the LV
-misses the 5 mmHg margin by a hair (4.999 mmHg), and the RV by 0.24 mmHg (4.756).
+Both ventricles eject under all four, and 3 is physcardems' eLife scale. The earlier sweep,
+under pulse 0.11.1's cavity volumes about the origin, chose 4: there 3 missed the margin
+by a hair in the LV (4.999 mmHg) and by 0.24 mmHg in the RV (4.756).
 
 ## The set-up
 
@@ -202,7 +203,7 @@ python3 post.py --output-dir output
 | Option | Meaning |
 | --- | --- |
 | `--t-end` | End time, in ms (default 1000) |
-| `--tref` | Scale on Land's reference tension of 120 kPa (default 4) |
+| `--tref` | Scale on Land's reference tension of 120 kPa (default 3) |
 | `--scheme`, `--dt-mech` | Coupling scheme and mechanics time step |
 | `--ep` | `durrer` (default), `synchronous`, `re+` or `re-`: see below. Physics |
 | `--ep-refine` | How many times the unloaded mechanics mesh is refined into EP's (default 2). Physics |

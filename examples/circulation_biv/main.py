@@ -43,11 +43,12 @@ changes the backend agrees with the uninterrupted run at round-off, not bit for 
 The cell model is ToR-ORd + Land composed from odezoo and split in two at
 the zeta states (``examples/odefiles/composed.py``, as the slab's default). Land's
 calibration is :data:`odefiles.composed.LAND_CALIBRATION` with ``Tref`` multiplied by
-``--tref``, by default 4 (:data:`TREF_SCALE`, which records the sweep that chose it). At
+``--tref``, by default 3 (:data:`TREF_SCALE`, which records the sweep that chose it). At
 ``--tref 1`` the LV's isovolumic peak stays about 2 mmHg below aortic pressure and it does
 not eject in the first beat; the RV does (measured with the earlier hand-made model).
-The default of 4 is the smallest of 3 to 6 under which both ventricles' valves open with
-a margin of 5 mmHg under Durrer activation (the README's table).
+The default of 3, physcardems' eLife scale, is the smallest of 3 to 6 under which both
+ventricles' valves open with a margin of 5 mmHg under Durrer activation (the README's
+table).
 
 The first run needs ``fenicsx-ldrb`` (numba 0.68 or later), odezoo and beat 0.16 or later.
 The README shows the committed media, drawn by ``post.py --media`` from one run.
@@ -257,18 +258,21 @@ PERIOD = 1000.0  # ms: one beat, the circuit's RR = 1 / HR and ToR-ORd's pacing 
 
 #: The default ``--tref``, the scale of Land's ``Tref`` in ``LAND_CALIBRATION``: the
 #: smallest of 3, 4, 5 and 6 under which both ventricles' ``outflow_margin_mmHg`` (the
-#: largest ``p - p_out``) reach 5 mmHg in the first beat. Swept on 2026-11-29 at fa23b9b,
-#: 500 ms each, with the defaults (``durrer``, ``--ep-refine 2``, the composed model), as
-#: ``--tref``: LV / RV margin in mmHg, LV / RV peak pressure in mmHg.
+#: largest ``p - p_out``) reach 5 mmHg in the first beat. Swept on 2026-11-30 at 081336d
+#: (pulse 0.13.1's lid-closed cavity volumes and fibre pull-back), 500 ms each, with the
+#: defaults (``durrer``, ``--ep-refine 2``, the composed model), as ``--tref``: LV / RV
+#: margin in mmHg, LV / RV peak pressure in mmHg.
 #:
-#: - 3: 4.999 / 4.756, 105.5 / 24.1 (physcardems' eLife scale, ``LAND_SCALES``)
-#: - 4: 5.663 / 5.183, 108.7 / 24.6
-#: - 5: 6.137 / 5.482, 110.6 / 24.9
-#: - 6: 6.497 / 5.707, 111.8 / 25.1
+#: - 3: 5.187 / 5.423, 110.2 / 25.4 (physcardems' eLife scale, ``LAND_SCALES``)
+#: - 4: 5.917 / 5.958, 114.3 / 26.0
+#: - 5: 6.446 / 6.336, 116.7 / 26.4
+#: - 6: 6.848 / 6.624, 118.3 / 26.7
 #:
-#: Both ventricles eject under all four. Earlier, with the hand-made model and synchronous
-#: activation, the LV's aortic valve did not open in the first beat at ``--tref 1``.
-TREF_SCALE = 4.0
+#: Both ventricles eject under all four. The sweep at fa23b9b, under pulse 0.11.1's cavity
+#: volumes about the origin, chose 4 (3 gave 4.999 / 4.756). Earlier, with the hand-made
+#: model and synchronous activation, the LV's aortic valve did not open in the first beat at
+#: ``--tref 1``.
+TREF_SCALE = 3.0
 DT_MECH = 2.0  # ms, the demo's; the default of --dt-mech
 SCHEMES = ("monolithic", "segregated", "stabilized")
 #: ``durrer``: Durrer's endocardial activation sequence (beat's ``EndocardialActivation``)
