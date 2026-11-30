@@ -30,6 +30,7 @@ project:
       children:
         - file: guide/overview.md
         - file: guide/models.md
+        - file: guide/ep.md
         - file: guide/coupling.md
         - file: guide/mechanics.md
     - title: Tutorials

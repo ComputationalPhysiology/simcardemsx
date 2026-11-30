@@ -48,9 +48,19 @@ each cavity through preload, isovolumic contraction, ejection, isovolumic relaxa
 and filling. Ejected blood leaves the model, and filling is prescribed. The [Rodero
 example](../applications/rodero.md) runs one beat.
 
-The cavity multiplier is the wall pressure only when the cavity surface is closed, or
-when its open rim stays in a plane through the origin. Close an open base with valve
-plugs or constrain it.
+A cavity's volume is pulse's: a cavity open at the base is closed by a flat lid over its
+opening, so the volume does not depend on where the origin is (pulse 0.12 and later). Its
+multiplier is the wall pressure when the cavity surface is closed, or when the open rim
+stays in its own plane, as under the BiV's base, held in its plane and free to slide
+within it. Otherwise close the base with valve plugs, as the Rodero heart does, or
+constrain it.
+
+### Prestressing
+
+A mesh imaged at end diastole is loaded by the end-diastolic pressures. pulse's
+`PrestressProblem` finds the unloaded reference from which those pressures inflate it
+back, and the BiV application starts from there, re-inflated to its end-diastolic
+volumes. Its README reports how close the round trip comes.
 
 ## Rollback and checkpoints
 

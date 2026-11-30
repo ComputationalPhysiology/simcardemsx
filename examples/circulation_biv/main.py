@@ -21,26 +21,57 @@ The set-up follows the demo:
 4. a volume-controlled inflation takes it back to the end-diastolic volumes;
 5. the coupled problem starts from there, with the circuit state of step 2.
 
-EP runs on the same mesh, on P1, with ToR-ORd's own cellular stimulus (every point
-fires at ``t = 0``, period 1000 ms, the circuit's beat). Mechanics steps are 2 ms, EP
-steps 0.05 ms. Land's ``Tref`` is the ``.ode``'s 120 kPa times ``--tref``, by default
-3, physcardems' eLife calibration. At the ``.ode``'s own ``Tref`` (``--tref 1``) the
-LV's isovolumic peak stays about 2 mmHg below aortic pressure and it does not eject
-in the first beat; the RV does.
+EP runs on a mesh of its own (``ep_mesh.py``): the unloaded mechanics mesh refined
+``--ep-refine`` times (default 2: about 28.6k nodes and 2.3 mm, against the mechanics'
+709 nodes), so the two are nested, with LDRB fibres on DG0 and ToR-ORd's endo, mid and epi
+layers. Each node runs its layer's cell type, from that type's steady state, and the
+conductivities are calibrated so that a plane wave travels at 0.6 mm/ms along the fibres
+and 0.3 across on beat's slab of cubes of the EP mesh's mean edge length (``cells.py``).
+The slab's mean edge is about 23 % longer than the EP mesh's, so the velocities hold on
+the slab; the BiV's own are not measured and likely higher. The monodomain model keeps
+beat's consistent mass. EP is on P1 and by default (``--ep durrer``) activated by
+Durrer's endocardial sequence (beat's ``EndocardialActivation``, its anterior direction
+towards the pulmonary valve's centroid, :func:`pv_point`), which stimulates the PDE once
+per beat (1000 ms, the circuit's). The alternatives are ToR-ORd's own cellular stimulus
+(``--ep synchronous``: every point fires at ``t = 0``) and reaction-eikonal EP
+(``--ep re+``, ``re-``). Mechanics steps are 2 ms, EP steps 0.05 ms. The cell step is
+beat's compiled C (``--ep-backend c``, the default, with ``--ep-threads`` OpenMP threads),
+or the generated numpy (``--ep-backend numpy``). The two agree to round-off and the points
+are independent, so neither option is physics: a restart may change either, and one that
+changes the backend agrees with the uninterrupted run at round-off, not bit for bit.
+
+The cell model is ToR-ORd + Land composed from odezoo and split in two at
+the zeta states (``examples/odefiles/composed.py``, as the slab's default). Land's
+calibration is :data:`odefiles.composed.LAND_CALIBRATION` with ``Tref`` multiplied by
+``--tref``, by default 3 (:data:`TREF_SCALE`, which records the sweep that chose it). At
+``--tref 1`` the LV's isovolumic peak stays about 2 mmHg below aortic pressure and it does
+not eject in the first beat; the RV does (measured with the earlier hand-made model).
+The default of 3, physcardems' eLife scale, is the smallest of 3 to 6 under which both
+ventricles' valves open with a margin of 5 mmHg under Durrer activation (the README's
+table).
+
+The first run needs ``fenicsx-ldrb`` (numba 0.68 or later), odezoo and beat 0.16 or later.
+The README shows the committed media, drawn by ``post.py --media`` from one run.
 
 Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.results`):
 
 - ``config.resolved.toml``: :func:`settings`, rewritten by every run, fresh or restarted.
 - ``results.h5``: EP's ``v`` and ``cai`` (P1) every ``--save-every-ep`` ms, and ``u``,
   ``lmbda``, ``tension_kPa`` and ``stiffness_kPa`` (the last three on the backend's
-  quadrature points) every ``--save-every`` ms, all from t = 0.
+  quadrature points) every ``--save-every`` ms, all from t = 0. Every ``--save-every``
+  also saves what crosses: each forward name (``S``, ``W``) on the EP mesh,
+  ``input_<name>`` (what the backend received) and ``lmbda_ep`` (the stretch EP holds).
 - ``log.csv``: one row at ``t = 0`` and one after each mechanics step, appended as the
   run goes. ``V_*_mL`` are the 3D cavity volumes ``V(u)`` and ``p_*_mmHg`` the cavity
   pressures; the ``circuit_*`` columns are every circuit state in the circuit's own
   units (``V_*`` mL, ``p_*`` mmHg, ``Q_*`` mL/s); ``total_volume_mL`` is the total
   blood volume with the 3D cavity volumes in place of the circuit's ``V_LV``/``V_RV``
   and ``conservation_drift`` its relative change since ``t = 0``; ``Ta_mean_kPa`` is
-  the volume mean of the backend's ``active_tension``; ``newton_iterations`` is 0 at
+  the volume mean of the backend's ``active_tension``; ``<name>_mean_ep`` and
+  ``<name>_mean_mech`` are each crossing's volume mean on the EP mesh and on the
+  mechanics mesh (the transfer's evidence); at ``t = 0`` the forward crossings'
+  ``S_mean_mech`` and ``W_mean_mech`` are 0, since they are the backend's inputs, which
+  the first forward transfer writes after that row; ``newton_iterations`` is 0 at
   ``t = 0``, where nothing is solved.
 - ``restart.h5`` and ``restart.json``: a checkpoint every ``--checkpoint-every`` ms and
   at the end of the run, with the scheme comparison's ``restart_recorder_<t>.npz``.
@@ -56,7 +87,21 @@ Output goes to ``--outdir``, in the upstream CLIs' layout (:mod:`simcardemsx.res
   whether any was. Then the largest conservation drift, and the Newton iteration
   counts with ``failed_at_ms``, the controller's time when the loop raised, if it did,
   and ``tref_scale``, the ``--tref`` the run used. After a restart, both cover the
-  whole run, from ``log.csv``.
+  whole run, from ``log.csv``. ``summary.json`` also records ``ep_mesh``, the EP mesh's
+  metadata with the calibrated conductivities and the velocities they give, and
+  ``ep_step``, the backend and threads of this process's cell step. Per ventricle it
+  also has ``outflow_margin_mmHg``, the largest ``p - p_out`` (negative if the valve
+  never opens), and at the top level ``Ta_mean_rest_kPa``, the mean ``Ta`` after the
+  first step, before the activation's tension rises. ``post.py``'s ``post/summary.json``
+  adds the activation span and median from the saved ``v``, and ``unloading``.
+- ``unloading.json`` (a fresh run only): the unloaded and end-diastolic volumes, the
+  end-diastolic and inflated pressures, and ``reinflation_error_mm``, the largest
+  distance between the unloaded mesh displaced by the inflation's ``u`` and the
+  end-diastolic mesh, at the P1 dofs. The volumes are pulse's, each cavity closed by a
+  flat lid over its opening at the base (:data:`UNLOADING`). The re-inflation error and
+  the gap between the inflated and the end-diastolic pressures are what is left of the
+  prestress's round trip: the P2 displacement on the linear mesh, whose reference
+  ``geometry.deform`` straightens between the vertices (the README).
 - ``timings.json``: this process's wall time in the EP ODE step, the EP PDE step and
   the mechanics solve (as in ``slab``), plus the loop and the
   whole run, ``setup_s`` (the start of ``main`` to the start of the loop) and
@@ -83,22 +128,45 @@ Serial only: the cavity pressures and the circuit's states are read as ``x.array
 which assumes one rank holds them.
 
 The mesh, the circuit's operating point and the prestressed displacement are cached
-under ``meshes/``; delete that directory to recompute them. Generating the mesh needs
-``ukb-atlas`` (with pyvista, for the clipping) and ``fenicsx-ldrb``; install them by
-hand when you need them, ``python3 -m pip install ukb-atlas fenicsx-ldrb pyvista``
-(the first two are also in the ``demo`` extra). Mind numpy: ``fenicsx-ldrb`` depends
-on numba, which requires numpy < 2.5 (numba 0.65), so installing it downgrades a
+under ``meshes/``. The mesh is keyed only by whether it exists; delete that directory
+after changing its size. The operating point (``cache/circ_state.json`` and the
+prestress) records the fingerprint of its inputs in ``cache/operating_point.json``
+(:func:`operating_point_fingerprint`: the end-diastolic volumes, the period, the
+geometry, mechanics, circuit and initial-state settings, :data:`UNLOADING` among them),
+and a run that finds another fingerprint, or none, computes it again, so it needs no
+deleting; ``post.py`` refuses it instead. The EP mesh of each refinement level with its
+calibrated conductivities (``ep_r<n>/``) and the steady states (``cache/steady_states/``,
+keyed by beat's hash of their inputs) are cached there too. The EP mesh records its LDRB
+angles and layer sizes, and a run refuses a cached one whose recipe is not its own, or
+which is not nested in the unloaded mechanics mesh (after a new prestress, say), naming
+the folder to delete: delete ``ep_r<n>/`` after changing the LDRB angles, the layer
+sizes or the unloaded mesh. The calibration
+(``calibration.json``) is keyed by a fingerprint of its inputs, all but Land's ``Tref``,
+which EP does not read, and recomputes itself when they change (:func:`cells.calibrate`),
+so it needs no deleting.
+
+Generating the mesh needs ``ukb-atlas`` (with pyvista, for the clipping) and
+``fenicsx-ldrb``, and building an EP mesh needs ``fenicsx-ldrb``; install them by hand
+when you need them, ``python3 -m pip install ukb-atlas fenicsx-ldrb pyvista`` (the first
+two are also in the ``demo`` extra). Mind numpy: ``fenicsx-ldrb`` depends
+on numba, which before 0.68 requires numpy < 2.5, so installing it may downgrade a
 newer numpy -- in the dev container 2.5.3 became 2.4.6 -- and putting that numpy back
-afterwards leaves numba, and with it ``ldrb``, unimportable. Running from a cached
-mesh needs none of them.
+afterwards leaves numba, and with it ``ldrb``, unimportable; numba 0.68 accepts numpy
+2.5. Running from cached meshes needs none of them, and a run that would need ldrb
+without it ends before anything is built. The compiled cell step needs a C compiler
+(``$CC``, else ``cc``, which dolfinx needs anyway) and, with ``--ep-threads`` above 1,
+OpenMP; without them the run ends at once, naming ``--ep-backend numpy`` or
+``--ep-threads 1``.
 """
 
 import argparse
 import dataclasses
 import functools
 import hashlib
+import inspect
 import json
 import logging
+import os
 import shutil
 import sys
 import time
@@ -116,6 +184,7 @@ import numpy as np
 import pint
 import pulse
 import ufl
+from beat.activation_sequence import DURRER_ROOT_SITES, EndocardialActivation
 from beat.eikonal import Source, solve_eikonal
 from beat.reaction_eikonal import ExponentialFoot, FootCurrentODESolver
 from circulation import base, regazzoni2020
@@ -128,7 +197,7 @@ from simcardemsx.backends import GeneratedActivation
 from simcardemsx.checkpoint import IO_BACKEND, Checkpointer
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.mechanics import CirculationClock
-from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
+from simcardemsx.ode_model import EP_SCHEME, compile_ep_scheme, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
 
 logger = logging.getLogger(__name__)
@@ -138,17 +207,48 @@ HERE = Path(__file__).resolve().parent
 # the installed package.
 sys.path.insert(0, str(HERE.parent))
 import demo_io  # noqa: E402
+from odefiles.composed import (  # noqa: E402
+    LAND_CALIBRATION,
+    cell_model_settings,
+    composed_odefile,
+    place,
+)
 from scheme_comparison.record import Recorder  # noqa: E402
 
-from circulation_biv.post import plot, summarise  # noqa: E402
+from circulation_biv import cells, ep_mesh  # noqa: E402
+from circulation_biv.post import plot, reinflation_error_mm, summarise  # noqa: E402
 
-ODEFILE = HERE.parent / "odefiles" / "ToRORd_dynCl_endo_zetasplit.ode"
 GEODIR = HERE / "meshes" / "ukb_mean_ed_clipped"
 PRESTRESS_FILE = "prestress_biv.h5"
+#: The record of what the cached operating point (``circ_state.json`` and
+#: :data:`PRESTRESS_FILE`) was computed from (:func:`operating_point_fingerprint`).
+OPERATING_POINT_FILE = "operating_point.json"
+#: How pulse measures and unloads the cavities, from the release ``pyproject.toml``
+#: requires: a cavity open at the base is closed by a flat lid over its opening, wherever
+#: the origin is (pulse 0.12.0), and ``PrestressProblem`` takes the fibres as the
+#: end-diastolic mesh's and pulls them back itself, so the forward problem's are mapped
+#: before ``geometry.deform`` (pulse 0.13.1). Part of the physics and of the operating
+#: point's fingerprint, so neither a checkpoint nor a cache from an earlier pulse is used.
+UNLOADING = {
+    "cavity_volume": "closed by a flat lid over the opening (pulse >= 0.12.0)",
+    "fibres": "end-diastolic, pulled back by PrestressProblem, mapped before deform "
+    "(pulse >= 0.13.1)",
+}
 
 CHAMBERS = ("LV", "RV")
 
 CHAR_LENGTH = 10.0  # mm; the demo's: the atlas is smooth, so a coarse mesh suffices
+#: LDRB's angles (degrees), of the mechanics' fibres and of EP's alike.
+LDRB_ANGLES = {
+    "alpha_endo_lv": 60,
+    "alpha_epi_lv": -60,
+    "alpha_endo_rv": 90,
+    "alpha_epi_rv": -25,
+    "beta_endo_lv": -20,
+    "beta_epi_lv": 20,
+    "beta_endo_rv": 0,
+    "beta_epi_rv": 20,
+}
 #: The demo's quadrature degree, for the geometry, its ``Quadrature_6`` fibres and the
 #: backend's states alike: FFCx evaluates a whole integral at a quadrature-element
 #: coefficient's own degree, so all three must agree.
@@ -156,18 +256,31 @@ QUAD_DEGREE = 6
 
 PERIOD = 1000.0  # ms: one beat, the circuit's RR = 1 / HR and ToR-ORd's pacing period
 
-#: The default ``--tref``: physcardems' eLife calibration scales Land's ``Tref`` by 3
-#: (``src/physcardems/parameters.py``, ``LAND_SCALES``). At the ``.ode``'s own ``Tref``
-#: (``--tref 1``) the LV's isovolumic peak stays about 2 mmHg below aortic pressure, so
-#: its aortic valve does not open in the first beat.
+#: The default ``--tref``, the scale of Land's ``Tref`` in ``LAND_CALIBRATION``: the
+#: smallest of 3, 4, 5 and 6 under which both ventricles' ``outflow_margin_mmHg`` (the
+#: largest ``p - p_out``) reach 5 mmHg in the first beat. Swept on 2026-11-30 at 081336d
+#: (pulse 0.13.1's lid-closed cavity volumes and fibre pull-back), 500 ms each, with the
+#: defaults (``durrer``, ``--ep-refine 2``, the composed model), as ``--tref``: LV / RV
+#: margin in mmHg, LV / RV peak pressure in mmHg.
+#:
+#: - 3: 5.187 / 5.423, 110.2 / 25.4 (physcardems' eLife scale, ``LAND_SCALES``)
+#: - 4: 5.917 / 5.958, 114.3 / 26.0
+#: - 5: 6.446 / 6.336, 116.7 / 26.4
+#: - 6: 6.848 / 6.624, 118.3 / 26.7
+#:
+#: Both ventricles eject under all four. The sweep at fa23b9b, under pulse 0.11.1's cavity
+#: volumes about the origin, chose 4 (3 gave 4.999 / 4.756). Earlier, with the hand-made
+#: model and synchronous activation, the LV's aortic valve did not open in the first beat at
+#: ``--tref 1``.
 TREF_SCALE = 3.0
 DT_MECH = 2.0  # ms, the demo's; the default of --dt-mech
 SCHEMES = ("monolithic", "segregated", "stabilized")
-#: ``synchronous``: every point fires at t = 0 (ToR-ORd's own stimulus), with beat's
-#: monodomain PDE. ``re+``, ``re-``: reaction-eikonal EP, activated from the whole LV and
-#: RV endocardium at t = 0 (Petras et al. 2023), with (``re+``) or without (``re-``) the
-#: PDE.
-EP_MODES = ("synchronous", "re+", "re-")
+#: ``durrer``: Durrer's endocardial activation sequence (beat's ``EndocardialActivation``)
+#: stimulates the monodomain PDE once per beat. ``synchronous``: every point fires at
+#: t = 0 (ToR-ORd's own stimulus), with beat's monodomain PDE. ``re+``, ``re-``:
+#: reaction-eikonal EP, activated from the whole LV and RV endocardium at t = 0 (Petras
+#: et al. 2023), with (``re+``) or without (``re-``) the PDE.
+EP_MODES = ("durrer", "synchronous", "re+", "re-")
 #: Fibre conduction velocity (m/s) of the eikonal solve under ``--ep re+`` and ``re-``,
 #: tuned on 2026-11-24 so that total activation takes about 80 ms: at a fibre CV of 1 m/s
 #: (sheet 2/3, normal 1/3, sources the whole LV and RV endocardium) the largest activation
@@ -175,11 +288,22 @@ EP_MODES = ("synchronous", "re+", "re-")
 #: 0.29 m/s (max t_a 79.99 ms). The mesh is the atlas mean at end diastole, clipped, with
 #: char_length 10 mm (2186 cells), as cached by numerical_experiments/circulation_biv, the
 #: geometry only (not the prestressed one the run activates). The sheet and normal
-#: velocities are 2/3 and 1/3 of it. The run activates on the unloaded (prestressed-back)
+#: velocities are 2/3 and 1/3 of it. The run activated on the unloaded (prestressed-back)
 #: geometry, where a hand run measured total_activation_ms = 81.5 ms (79.99 ms on the
-#: tuning mesh), within the literature's 75-100 ms.
+#: tuning mesh), within the literature's 75-100 ms. Since then the eikonal runs on the EP
+#: mesh, along its own LDRB fibres rather than the mechanics' cell averages, so the span
+#: differs; post.py measures the one it gets (``total_activation_ms``).
 CV_F = 0.29
+#: ``--ep durrer``: beat's defaults for the endocardial wave (mm/ms) and the height of the
+#: heart frame (0 at the apex, 1 at the base) up to which the endocardium is stimulated.
+ENDOCARDIAL_CV = 2.0
+ENDOCARDIAL_MAX_HEIGHT = 0.85
 DT_EP = 0.05  # ms
+EP_REFINE = 2  # the default of --ep-refine
+#: ``c``: beat's compiled C cell step (``ode_model.compile_ep_scheme``); ``numpy``: the
+#: generated module's own.
+EP_BACKENDS = ("c", "numpy")
+CALIBRATION_FILE = "calibration.json"
 
 #: Absolute Newton tolerance of the coupled problem, tightened from pulse's default
 #: 1e-6 as in every coupled problem of this package. The cavity constraint rows are
@@ -189,9 +313,18 @@ SNES_ATOL = 1e-9
 EP_RESULTS = ("v", "cai")
 MECHANICS_RESULTS = ("u", "lmbda", "tension_kPa", "stiffness_kPa")
 #: Everything a run writes into its output folder, and so what --overwrite deletes.
-OUTPUT_ARTIFACTS = (*ARTIFACTS, *demo_io.RECORDER_ARTIFACTS, "summary.json", "pv_loops.png")
-#: The arguments that do not define the physics: the run's length and its output.
+OUTPUT_ARTIFACTS = (
+    *ARTIFACTS,
+    *demo_io.RECORDER_ARTIFACTS,
+    "summary.json",
+    "pv_loops.png",
+    "unloading.json",
+)
+#: The arguments that do not define the physics: the run's length, its output, and how
+#: the cell step is computed, which changes its results only at round-off.
 NOT_PHYSICS = (
+    "ep_backend",
+    "ep_threads",
     "t_end",
     "outdir",
     "snapshot_every",
@@ -217,8 +350,21 @@ def accumulate_time(fn: Callable, totals: dict[str, float], key: str) -> Callabl
     return timed
 
 
+def _at_least(minimum: int) -> Callable[[str], int]:
+    """An argparse ``type``: an integer of at least ``minimum``."""
+
+    def parse(text: str) -> int:
+        value = int(text)
+        if value < minimum:
+            raise argparse.ArgumentTypeError(f"must be at least {minimum}, got {value}")
+        return value
+
+    return parse
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """The command line, with ``save_every`` resolved from its default."""
+    """The command line, with ``save_every`` resolved from its default. More than one
+    ``--ep-threads`` is refused with ``--ep-backend numpy``, which has none."""
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -240,10 +386,33 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--ep",
         dest="ep_mode",
         choices=EP_MODES,
-        default="synchronous",
-        help="EP model (default: %(default)s: every point fires at t = 0). re+ and re-: "
+        default=EP_MODES[0],
+        help="EP model (default: %(default)s: Durrer's endocardial activation sequence "
+        "stimulates the monodomain PDE once per beat, the anterior direction towards the "
+        "pulmonary valve). synchronous: every point fires at t = 0. re+ and re-: "
         "reaction-eikonal, activated from the LV and RV endocardium at t = 0, with (re+) "
         "or without (re-) the monodomain PDE. The choice is physics.",
+    )
+    parser.add_argument(
+        "--ep-refine",
+        type=_at_least(0),
+        default=EP_REFINE,
+        help="How many times the unloaded mechanics mesh is refined into EP's (default: "
+        "%(default)s; 0 runs EP on the mechanics mesh itself). The choice is physics.",
+    )
+    parser.add_argument(
+        "--ep-backend",
+        choices=EP_BACKENDS,
+        default=EP_BACKENDS[0],
+        help="The EP cell step: beat's compiled C (needs a C compiler) or the generated "
+        "numpy (default: %(default)s). They agree to round-off, so a restart may change it.",
+    )
+    parser.add_argument(
+        "--ep-threads",
+        type=_at_least(1),
+        default=1,
+        help="OpenMP threads of the compiled cell step (default: %(default)s; more needs "
+        "OpenMP). The result does not depend on it.",
     )
     parser.add_argument(
         "--dt-mech",
@@ -270,8 +439,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--tref",
         type=float,
         default=TREF_SCALE,
-        help="Scale of Land's Tref, the .ode's 120 kPa (default: %(default)s, physcardems' "
-        "eLife calibration). At 1 the LV does not eject in the first beat.",
+        help="Scale of Land's Tref in the composed model's calibration, 120 kPa (default: "
+        "%(default)s, the smallest of 3-6 under which both outflow margins reach 5 mmHg).",
     )
     parser.add_argument(
         "--save-every",
@@ -308,6 +477,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "are deleted.",
     )
     args = parser.parse_args(argv)
+    if args.ep_backend == "numpy" and args.ep_threads > 1:
+        parser.error("--ep-threads above 1 needs --ep-backend c")
     if args.save_every is None:
         args.save_every = args.dt_mech
     return args
@@ -321,6 +492,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _file(path: Path) -> dict[str, str]:
     """``path``'s file name and sha256. Raises ``FileNotFoundError`` if it is missing."""
     return {"name": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def model_odefile() -> Path:
+    """The ``.ode`` file the run reads: the composed ToR-ORd + Land zeta split, written
+    into ``examples/odefiles/composed/``. Raises ``SystemExit`` with the reason if odezoo
+    is missing or cannot fetch the models."""
+    return composed_odefile("zeta")
+
+
+def land_parameters(tref: float) -> dict[str, float]:
+    """Land's calibration for ToR-ORd (:data:`odefiles.composed.LAND_CALIBRATION`) with
+    ``Tref`` multiplied by ``tref`` (the ``--tref`` scale)."""
+    return {**LAND_CALIBRATION, "Tref": tref * LAND_CALIBRATION["Tref"]}
 
 
 def material_parameters() -> dict[str, dict[str, Any]]:
@@ -344,9 +528,11 @@ def circuit_parameters(period_ms: float) -> dict[str, float]:
 
 
 def model_settings() -> dict[str, Any]:
-    """The model as the run reads it, as plain values: EP's time step, the beat's
-    period, the geometry (the atlas shape, mesh size, base normal, fibres and units),
-    EP (its ODE space and parameters, conductivities, chi and C_m), the mechanics
+    """The model as the run reads it, as plain values: the cell model
+    (:func:`odefiles.composed.cell_model_settings`), EP's time step, the beat's period,
+    the geometry (the atlas shape, mesh size, base normal, fibres and units),
+    EP (its ODE space and parameters, its mesh's recipe, the steady states, the
+    conductivity calibration, the eikonal, the numerics, chi and C_m), the mechanics
     (spaces, quadrature degree, material in SI base units, boundary conditions and
     density), the circuit (its ``.ode`` file by name and sha256, the components
     dropped, its time scheme and parameters), and how the initial state is reached
@@ -358,6 +544,7 @@ def model_settings() -> dict[str, Any]:
     """
     material = material_parameters()
     return {
+        "cell_model": cell_model_settings("zeta"),
         "dt_ep": DT_EP,
         "period_ms": PERIOD,
         "geometry": {
@@ -370,22 +557,52 @@ def model_settings() -> dict[str, Any]:
             "mesh_unit": "m",
             "fibres": {
                 "space": f"Quadrature_{QUAD_DEGREE}",
-                "ldrb_angles": {
-                    "alpha_endo_lv": 60,
-                    "alpha_epi_lv": -60,
-                    "alpha_endo_rv": 90,
-                    "alpha_epi_rv": -25,
-                    "beta_endo_lv": -20,
-                    "beta_epi_lv": 20,
-                    "beta_endo_rv": 0,
-                    "beta_epi_rv": 20,
-                },
+                "ldrb_angles": dict(LDRB_ANGLES),
             },
         },
         "ep": {
             "ode_element": ["P", 1],
-            # ToR-ORd's own stimulus, with its period set to the beat; no PDE stimulus.
+            # ToR-ORd's own stimulus, with its period set to the beat. Only --ep synchronous
+            # fires it: every other mode sets its amplitude to 0 (ep_parameter_values), and
+            # durrer stimulates the PDE instead.
             "ode_parameters": {"i_Stim_Period": PERIOD},
+            # The unloaded mechanics mesh refined --ep-refine times (ep_mesh.py), with LDRB
+            # fibres of its own, one unit vector per cell (the mechanics' are LDRB on the
+            # end-diastolic mesh, pulled back by the unloading), and ToR-ORd's layers
+            # (beat.utils.expand_layer_biv's relative thicknesses) as each node's celltype.
+            "mesh": {
+                "refine_option": dolfinx.mesh.RefinementOption.parent_cell_and_facet.name,
+                "fibres": {"space": "DG_0", "ldrb_angles": dict(LDRB_ANGLES)},
+                "layers": {"endo_size": 0.3, "epi_size": 0.3},
+            },
+            # Each cell type's state at the end of this many beats of the unsplit composed
+            # model at lambda = 1, from its initial states (cells.steady_states).
+            "steady_state": {"beats": 200, "bcl_ms": PERIOD, "dt_ms": DT_EP},
+            # Conductivities scaled from Niederer's until plane waves along and across the
+            # fibres travel at these velocities within rtol, on a slab of the EP mesh's mean
+            # edge length, with the endocardial cell's steady state and the run's dt
+            # (cells.calibrate). Its chi and C_m are Niederer's 1400 /cm and beat's
+            # 1 uF/cm^2, the chi and C_m below.
+            "calibration": {
+                "targets_mm_per_ms": {"longitudinal": 0.6, "transverse": 0.3},
+                "start": "Niederer",
+                "rtol": 0.02,
+            },
+            # Durrer's activation (--ep durrer): beat's EndocardialActivation, with its
+            # defaults, stimulates the PDE once per beat. Its heart frame's anterior
+            # direction points at the pulmonary valve's centroid (pv_point).
+            "durrer": {
+                "root_sites": {
+                    name: dataclasses.asdict(site) for name, site in DURRER_ROOT_SITES.items()
+                },
+                "endocardial_cv_mm_per_ms": ENDOCARDIAL_CV,
+                "max_height": ENDOCARDIAL_MAX_HEIGHT,
+                "anterior_point": "centroid of PV_ED.stl",
+                "stimulus": {
+                    name: inspect.signature(EndocardialActivation.stimulus).parameters[name].default
+                    for name in ("amplitude", "duration")
+                },
+            },
             # Reaction-eikonal EP (--ep re+, re-): the endocardium of both ventricles fires at
             # t = 0 (Petras et al. 2023), every beat. Conduction velocities along the fibre,
             # sheet and normal directions; CV_F is tuned so that total activation takes
@@ -401,12 +618,6 @@ def model_settings() -> dict[str, Any]:
             "splitting": "strang",
             "chi_per_mm": 140.0,
             "C_m_uF_per_mm2": 0.01,
-            "conductivities_S_per_m": {
-                "sigma_el": 0.62,
-                "sigma_et": 0.24,
-                "sigma_il": 0.17,
-                "sigma_it": 0.019,
-            },
         },
         "mechanics": {
             "quadrature_degree": QUAD_DEGREE,
@@ -436,6 +647,7 @@ def model_settings() -> dict[str, Any]:
             "prestress_ramp_steps": 20,
             # The steps of the volume-controlled inflation after the unloaded solve.
             "inflation_steps": 19,
+            "unloading": dict(UNLOADING),
         },
     }
 
@@ -450,7 +662,8 @@ def settings(args: argparse.Namespace) -> dict[str, Any]:
     arguments = {
         key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()
     }
-    arguments["odefile"] = {"path": str(ODEFILE), **_file(ODEFILE)}
+    odefile = model_odefile()
+    arguments["odefile"] = {"path": str(odefile), **_file(odefile)}
     return {**arguments, **model_settings()}
 
 
@@ -534,6 +747,11 @@ def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
     Rotated after loading, as in the demo: the folder also holds the unrotated
     ``.msh``, which is what ``from_folder`` gives back, and the sliding-base condition
     constrains ``u_x`` only.
+
+    As in the demo, the base plane is then at x = 26.5 mm, not through the origin. That
+    does not matter to pulse's cavity volume, which closes each endocardium with a flat
+    lid over its opening (:data:`UNLOADING`), nor to the cavity load, its variation,
+    which the sliding base keeps a pure pressure on the endocardium.
     """
     target = run_settings["geometry"]["base_normal"]
     geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
@@ -618,6 +836,93 @@ def sliding_base(geometry: pulse.HeartGeometry) -> Callable:
 # ---------------------------------------------------------------------------
 
 
+def operating_point_fingerprint(
+    EDV: Mapping[str, float],
+    run_settings: Mapping[str, Any],
+) -> str:
+    """The fingerprint of what the cached operating point is computed from: the
+    end-diastolic volumes (mL, to 12 significant digits) and the settings the circuit's
+    limit cycle, the prestress and the fibres it carries read (the period, the geometry,
+    the mechanics, the circuit and the initial state, :data:`UNLOADING` among them).
+
+    ``run_settings`` is :func:`settings`' or a ``config.resolved.toml`` read back, which
+    give the same fingerprint.
+    """
+    inputs = {
+        "EDV_mL": {c: float(f"{EDV[c] / mL:.12g}") for c in CHAMBERS},
+        **{
+            key: run_settings[key]
+            for key in ("period_ms", "geometry", "mechanics", "circulation", "initial_state")
+        },
+    }
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def discard_stale_operating_point(cachedir: Path, fingerprint: str) -> bool:
+    """Delete the cached operating point (``circ_state.json``, the circuit's standalone
+    output and :data:`PRESTRESS_FILE`) unless :data:`OPERATING_POINT_FILE` records
+    ``fingerprint``, so that :func:`circuit_operating_point` and :func:`prestress`
+    compute it afresh. A cache without the record (written before it existed, or by a
+    run stopped before writing it) is stale. Returns whether anything was deleted."""
+    record = cachedir / OPERATING_POINT_FILE
+    if record.is_file() and json.loads(record.read_text()).get("fingerprint") == fingerprint:
+        return False
+    stale = [
+        path
+        for path in (
+            cachedir / name
+            for name in (
+                OPERATING_POINT_FILE,
+                "circ_state.json",
+                "regazzoni_standalone",
+                PRESTRESS_FILE,
+            )
+        )
+        if path.exists()
+    ]
+    for path in stale:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    if stale:
+        logger.info(
+            f"The cached operating point in {cachedir} was computed from other inputs; "
+            "computing it again",
+        )
+    return bool(stale)
+
+
+def write_operating_point(cachedir: Path, fingerprint: str) -> None:
+    """Record ``fingerprint`` as what the cached operating point was computed from,
+    atomically, once both parts of it are written."""
+    record = cachedir / OPERATING_POINT_FILE
+    tmp = record.with_name(f".{record.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps({"fingerprint": fingerprint}, indent=4) + "\n")
+        os.replace(tmp, record)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def check_operating_point(cachedir: Path, fingerprint: str) -> None:
+    """Refuse a cached operating point other than the run's: ``FileNotFoundError`` if
+    :data:`OPERATING_POINT_FILE` is missing, ``ValueError`` if it records another
+    fingerprint. ``post.py`` reads the cache and never recomputes it."""
+    record = cachedir / OPERATING_POINT_FILE
+    if not record.is_file():
+        raise FileNotFoundError(
+            f"{record} is missing: the cached operating point is not known to be the run's. "
+            "Run main.py, which computes it.",
+        )
+    if json.loads(record.read_text()).get("fingerprint") != fingerprint:
+        raise ValueError(
+            f"The operating point cached in {cachedir} was computed from other inputs than "
+            "this run's (another pulse, mesh or setting): it is not the run's unloaded "
+            "reference.",
+        )
+
+
 def circuit_operating_point(
     EDV: dict[str, float],
     cachedir: Path,
@@ -649,6 +954,21 @@ def circuit_operating_point(
     cached = json.loads(state_file.read_text())
     p_ED = {c: mmHg_to_kPa(cached[f"p_{c}_ED"]) for c in CHAMBERS}
     return {k: float(v) for k, v in cached["state"].items()}, p_ED
+
+
+def cavity_volume_forms(
+    geometry: pulse.HeartGeometry,
+    u: dolfinx.fem.Function,
+) -> dict[str, dolfinx.fem.Form]:
+    """Each cavity's volume ``V(u)``, compiled, as pulse measures the cavity it couples:
+    closed by a flat lid over its opening (:data:`UNLOADING`), which needs the marker.
+    Without it pulse measures from the origin, which the base plane misses by 26.5 mm."""
+    return {
+        c: dolfinx.fem.form(
+            geometry.volume_form(u=u, marker=c) * geometry.ds(geometry.markers[c][0]),
+        )
+        for c in CHAMBERS
+    }
 
 
 def _vector_space(mesh: dolfinx.mesh.Mesh, u_space: str) -> dolfinx.fem.FunctionSpace:
@@ -767,145 +1087,361 @@ def inflate(
 # ---------------------------------------------------------------------------
 
 
+def ep_mesh_folder(levels: int) -> Path:
+    """The cache of the EP mesh refined ``levels`` times, with its calibration."""
+    return GEODIR / f"ep_r{levels}"
+
+
+def compiled_ep_missing(backend: str, threads: int) -> str | None:
+    """None if the run can have the cell step it asks for, else why not: the compiled
+    step (``backend`` ``"c"``) needs a C compiler, and more than one of ``threads`` needs
+    OpenMP. Each reason names the option that does without."""
+    if backend != "c":
+        return None
+    import beat.c_backend
+
+    cc = beat.c_backend.default_compiler()
+    try:
+        beat.c_backend.compiler_version(cc)
+    except RuntimeError as e:
+        return f"The compiled EP cell step needs a C compiler: {e} Or pass --ep-backend numpy."
+    if threads > 1 and not beat.c_backend.openmp_available(cc):
+        return (
+            f"--ep-threads {threads} needs OpenMP, which the C compiler {cc!r} cannot build; "
+            "pass --ep-threads 1."
+        )
+    return None
+
+
+def ep_refusal(args: argparse.Namespace, recipe: Mapping[str, Any]) -> str | None:
+    """None if the run can have the EP it asks for, else why not: an EP mesh that is not
+    cached needs ldrb to build it (:func:`ep_mesh.ldrb_missing`), a cached one must have
+    been built with ``recipe``'s LDRB angles and layer sizes (the run settings'
+    ``["ep"]["mesh"]``, :func:`ep_mesh.recipe_mismatch`), and the cell step needs what
+    :func:`compiled_ep_missing` checks."""
+    folder = ep_mesh_folder(args.ep_refine)
+    metadata_file = folder / ep_mesh.METADATA_FILE
+    if not metadata_file.exists():
+        reason = ep_mesh.ldrb_missing()
+        if reason is not None:
+            return (
+                f"The EP mesh refined {args.ep_refine} times is not cached in "
+                f"{folder}, and building it needs ldrb: {reason}"
+            )
+    else:
+        differences = ep_mesh.recipe_mismatch(
+            json.loads(metadata_file.read_text())["metadata"],
+            ldrb_angles=recipe["fibres"]["ldrb_angles"],
+            layer_sizes=(recipe["layers"]["endo_size"], recipe["layers"]["epi_size"]),
+        )
+        if differences:
+            return (
+                f"The EP mesh cached in {folder} was built with another recipe: "
+                f"{'; '.join(differences)}. Delete {folder} to rebuild it"
+            )
+    return compiled_ep_missing(args.ep_backend, args.ep_threads)
+
+
+def ep_step(args: argparse.Namespace, odefile: Path, generated_dir: Path, ep_module) -> Callable:
+    """The EP cell step, as ``fun`` for ``beat.odesolver.DolfinODESolver``: beat's compiled
+    C for ``--ep-backend c``, cached in ``generated_dir`` beside the modules, with
+    ``--ep-threads`` OpenMP threads, or the numpy module's own for ``numpy``."""
+    if args.ep_backend == "c":
+        return compile_ep_scheme(odefile, generated_dir, ep_module, threads=args.ep_threads)
+    return getattr(ep_module, EP_SCHEME)
+
+
+def load_ep_mesh(
+    geometry: pulse.HeartGeometry,
+    levels: int,
+    comm: MPI.Intracomm,
+    run_settings: Mapping[str, Any],
+) -> ep_mesh.EPMesh:
+    """The EP mesh: ``geometry``'s mesh, which must be the unloaded one, refined ``levels``
+    times with ``run_settings``' fibres and layers. It is built into
+    :func:`ep_mesh_folder` if it is not cached there, and read back from the cache either
+    way, so every run and ``post.py`` see one numbering. The cell tag is ``Wall``
+    everywhere.
+
+    A cache of another recipe, one not nested in ``geometry``'s mesh (the mesh or the
+    prestress changed after it was built) or one without its ``ep_mesh.h5`` ends the run
+    with ``SystemExit`` naming the folder to delete (:func:`ep_mesh.read_ep_mesh`).
+    """
+    folder = ep_mesh_folder(levels)
+    recipe = run_settings["ep"]["mesh"]
+    layer_sizes = (recipe["layers"]["endo_size"], recipe["layers"]["epi_size"])
+    if not (folder / ep_mesh.METADATA_FILE).exists():
+        start = time.perf_counter()
+        logger.info(f"Building the EP mesh, refined {levels} times, into {folder}...")
+        mesh = geometry.mesh
+        tdim = mesh.topology.dim
+        all_cells = np.arange(mesh.topology.index_map(tdim).size_local, dtype=np.int32)
+        wall = dolfinx.mesh.meshtags(
+            mesh,
+            tdim,
+            all_cells,
+            np.full(all_cells.size, geometry.markers["Wall"][0], dtype=np.int32),
+        )
+        assert geometry.facet_tags is not None  # the geometry is built with its facet tags
+        ep_mesh.build_ep_mesh(
+            folder,
+            mesh,
+            geometry.facet_tags,
+            wall,
+            geometry.markers,
+            levels=levels,
+            ldrb_angles=recipe["fibres"]["ldrb_angles"],
+            layer_sizes=layer_sizes,
+        )
+        logger.info(f"Built the EP mesh in {time.perf_counter() - start:.1f} s")
+    comm.barrier()
+    try:
+        return ep_mesh.read_ep_mesh(
+            folder,
+            comm,
+            levels=levels,
+            ldrb_angles=recipe["fibres"]["ldrb_angles"],
+            layer_sizes=layer_sizes,
+            parent=geometry.mesh,
+        )
+    except (FileNotFoundError, ValueError) as error:
+        raise SystemExit(str(error)) from error
+
+
+def ep_parameter_values(
+    land: Mapping[str, float],
+    run_settings: Mapping[str, Any],
+    ep_mode: str,
+) -> dict[str, float]:
+    """The EP half's parameters the run sets, beside each node's ``celltype``: ``land``,
+    Land's calibration as the EP half declares it (``place(...)["ep"]``), ToR-ORd's
+    stimulus period set to the beat, and, in every mode but ``synchronous``, which fires
+    it, the stimulus amplitude 0 (``durrer`` stimulates the PDE instead)."""
+    values = {**land, **run_settings["ep"]["ode_parameters"]}
+    if ep_mode != "synchronous":
+        values["i_Stim_Amplitude"] = 0.0
+    return values
+
+
+def node_columns(by_celltype: Mapping[int, np.ndarray], celltype: np.ndarray) -> np.ndarray:
+    """One column per node, its cell type's: ``(n, len(celltype))``, column ``j`` being
+    ``by_celltype[celltype[j]]``, as DolfinODESolver's states and parameters take them.
+
+    Raises ``KeyError`` naming a cell type ``by_celltype`` lacks.
+    """
+    types = np.rint(celltype).astype(int)
+    unknown = sorted(set(np.unique(types).tolist()) - set(by_celltype))
+    if unknown:
+        raise KeyError(f"No values for the cell types {unknown}")
+    first = next(iter(by_celltype.values()))
+    out = np.empty((len(first), types.size))
+    for t, values in by_celltype.items():
+        out[:, types == t] = np.asarray(values, dtype=float)[:, None]
+    return out
+
+
+def check_mechanics_at_rest(
+    steady: Mapping[int, np.ndarray],
+    full_model,
+    mechanics,
+    atol: float = 1e-8,
+) -> None:
+    """Raise ``ValueError`` if the mechanics half's states in any cell type's steady state
+    (of ``full_model``, by name) differ from the half's defaults by more than ``atol``:
+    ``GeneratedActivation`` starts from the defaults, and EP from the steady states."""
+    defaults = np.asarray(mechanics.init_state_values(), dtype=float)
+    names = {celltype: name for name, celltype in cells.CELLTYPES.items()}
+    for celltype, states in steady.items():
+        values = cells.states_by_name(states, full_model, mechanics)
+        for name, i in mechanics.state.items():
+            if abs(values[i] - defaults[i]) > atol:
+                raise ValueError(
+                    f"The {names.get(celltype, celltype)} cell's steady state has the "
+                    f"mechanics state {name} = {values[i]:.3g}, not its default "
+                    f"{defaults[i]:.3g}, from which the activation backend starts",
+                )
+
+
 def make_ep_solver(
     ep_module,
-    ode_space: dolfinx.fem.FunctionSpace,
-    f0,
-    dx: ufl.Measure,
+    ep: ep_mesh.EPMesh,
+    conductivities: Mapping[str, float],
     run_settings: Mapping[str, Any],
-    ep_mode: str = "synchronous",
+    ep_mode: str,
+    *,
+    fun: Callable,
+    states: np.ndarray,
+    parameters: np.ndarray,
     t_a: dolfinx.fem.Function | None = None,
+    activation=None,
+    starts_ms: Sequence[float] = (),
 ) -> beat.SplittingSolver:
-    """beat's monodomain splitting solver on ``ode_space``'s mesh (in metres), with
-    ``ode_space`` (P1) as its ODE space.
+    """beat's monodomain splitting solver on the EP mesh (in metres), with P1 on it as its
+    ODE space and ``fun`` (:func:`ep_step`) as its cell step.
 
-    ``ep_mode`` ``re+`` and ``re-`` set ``i_Stim_Amplitude`` to 0 and wrap the ODE solver
-    in :class:`beat.reaction_eikonal.FootCurrentODESolver` on the activation times
-    ``t_a`` (from :func:`eikonal_activation`), which re-fires every ``PERIOD``; ``re+``
-    keeps the monodomain PDE and ``re-`` drops it.
+    ``states`` and ``parameters`` have one column per P1 dof (:func:`node_columns` of the
+    cell types ``ep.celltype``), and so do the missing variables: the transfer plan writes
+    ``lmbda`` and the backend's outputs back into these arrays in place, and they differ
+    between points. ``conductivities`` are the calibration's (``g_il``, ``g_it``,
+    ``g_el``, ``g_et`` in S/m and ``chi`` in 1/m, SI base units), along ``ep.f0``. The
+    mass matrix is beat's consistent one, as the calibration measured under.
 
-    No stimulus current in the PDE: ToR-ORd's own cellular stimulus fires at every
-    point at t = 0, with its period set to the beat. States, parameters and missing
-    variables have one column per point: the transfer plan writes ``lmbda`` and the
-    backend's outputs back into these arrays in place, and they differ between points.
+    ``activation`` (a ``beat.activation_sequence.EndocardialActivation``) adds its
+    stimulus from each of ``starts_ms`` to the PDE; without it the PDE has no stimulus,
+    and ToR-ORd's own fires (``synchronous``) or the foot current does.
+
+    ``ep_mode`` ``re+`` and ``re-`` wrap the ODE solver in
+    :class:`beat.reaction_eikonal.FootCurrentODESolver` on the activation times ``t_a``
+    (from :func:`eikonal_activation`), which re-fires every ``PERIOD``; ``re+`` keeps the
+    monodomain PDE and ``re-`` drops it.
     """
-    ep = run_settings["ep"]
-    mesh = ode_space.mesh
+    ep_settings = run_settings["ep"]
+    mesh = ep.mesh
     mesh_unit = run_settings["geometry"]["mesh_unit"]
-    sigma = ep["conductivities_S_per_m"]
-    chi: pint.registry.Quantity = ep["chi_per_mm"] * beat.units.ureg("mm**-1")
-    C_m: pint.registry.Quantity = ep["C_m_uF_per_mm2"] * beat.units.ureg("uF/mm**2")
+    ureg = beat.units.ureg
+    chi: pint.registry.Quantity = ep_settings["chi_per_mm"] * ureg("mm**-1")
+    C_m: pint.registry.Quantity = ep_settings["C_m_uF_per_mm2"] * ureg("uF/mm**2")
     M = beat.conductivities.define_conductivity_tensor(
-        chi=chi,
-        f0=f0,
-        g_il=sigma["sigma_il"] * beat.units.ureg("S/m"),
-        g_it=sigma["sigma_it"] * beat.units.ureg("S/m"),
-        g_el=sigma["sigma_el"] * beat.units.ureg("S/m"),
-        g_et=sigma["sigma_et"] * beat.units.ureg("S/m"),
+        f0=ep.f0,
+        **{
+            name: ureg.Quantity(value, "1/m" if name == "chi" else "S/m")
+            for name, value in conductivities.items()
+        },
+    )
+    time_ms = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
+    I_s = (
+        None
+        if activation is None
+        else [
+            activation.stimulus(time_ms, run_settings["dt_ep"], start=start, chi=chi)
+            for start in starts_ms
+        ]
     )
     pde = beat.MonodomainModel(
-        time=dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0)),
+        time=time_ms,
         mesh=mesh,
         M=M,
+        I_s=I_s,
         C_m=C_m.to(f"uF/{mesh_unit}**2").magnitude,
-        dx=dx,
+        dx=ufl.dx(domain=mesh),
     )
-    v_ode = dolfinx.fem.Function(ode_space)
+    v_ode = dolfinx.fem.Function(
+        dolfinx.fem.functionspace(mesh, tuple(ep_settings["ode_element"])),
+    )
     num_points = v_ode.x.array.size
-    states = np.tile(ep_module.init_state_values()[:, None], (1, num_points))
-    ode_parameters = dict(ep["ode_parameters"])
-    if ep_mode != "synchronous":
-        ode_parameters["i_Stim_Amplitude"] = 0.0
-    parameters = np.tile(
-        ep_module.init_parameter_values(**ode_parameters)[:, None],
-        (1, num_points),
-    )
+    for name, array, rows in (
+        ("states", states, len(ep_module.state)),
+        ("parameters", parameters, len(ep_module.parameter)),
+    ):
+        if np.shape(array) != (rows, num_points):
+            raise ValueError(f"{name} has shape {np.shape(array)}, not {(rows, num_points)}")
     missing = getattr(ep_module, "missing", {})
     ode = beat.odesolver.DolfinODESolver(
         v_ode=v_ode,
         v_pde=pde.state,
-        fun=getattr(ep_module, EP_SCHEME),
+        fun=fun,
         init_states=states,
-        parameters=parameters,
+        parameters=np.ascontiguousarray(parameters, dtype=float),
         num_states=states.shape[0],
         v_index=ep_module.state_index("v"),
         missing_variables=np.zeros((len(missing), num_points)) if missing else None,
         num_missing_variables=len(missing),
     )
-    if ep_mode == "synchronous":
-        return beat.SplittingSolver(pde=pde, ode=ode, splitting=ep["splitting"])
+    if ep_mode in ("synchronous", "durrer"):
+        return beat.SplittingSolver(pde=pde, ode=ode, splitting=ep_settings["splitting"])
     if t_a is None:
         raise ValueError(f"--ep {ep_mode} needs the activation times t_a")
     foot_ode = FootCurrentODESolver(
         ode,
         t_a,
-        foot=ExponentialFoot(**ep["eikonal"]["foot"]),
-        period=ep["eikonal"]["period_ms"],
+        foot=ExponentialFoot(**ep_settings["eikonal"]["foot"]),
+        period=ep_settings["eikonal"]["period_ms"],
     )
     return beat.SplittingSolver(
         pde=pde if ep_mode == "re+" else None,
         ode=foot_ode,
-        splitting=ep["splitting"],
+        splitting=ep_settings["splitting"],
     )
 
 
-def cell_mean_vector(source, mesh: dolfinx.mesh.Mesh, degree: int) -> dolfinx.fem.Function:
-    """The cell mean of the vector field ``source`` (a Function on a quadrature space of
-    ``degree``), as a vector DG0 Function.
+def pv_point(geodir: Path) -> np.ndarray:
+    """The pulmonary valve's centroid in the run's frame (metres): the area-weighted
+    centroid of the triangles of ``geodir / "PV_ED.stl"`` (ASCII, atlas frame, mm), mapped
+    by ``info_geometry.json``'s ``rotation_matrix`` R (``x_new = R x``, about the origin,
+    as cardiac-geometries rotates) and scaled by 1e-3. The valve is on the anterior side
+    of beat's heart frame, whose sign the BiV's own markers cannot give (they have no
+    ``PV``).
 
-    :func:`simcardemsx.averaging.make_averager` takes a Function source and a scalar
-    target, which a component of a vector Function is not, so each component is
-    integrated over its cell here and divided by the cell's volume.
+    Raises ``FileNotFoundError`` if the file is missing, and ``ValueError`` if it holds no
+    ASCII triangles (a binary STL, say).
     """
-    dim = mesh.geometry.dim
-    dx = ufl.dx(domain=mesh, metadata={"quadrature_degree": degree})
-    scalar = dolfinx.fem.functionspace(mesh, ("DG", 0))
-    test = ufl.TestFunction(scalar)
-    volume = dolfinx.fem.assemble_vector(dolfinx.fem.form(test * dx)).array
-    result = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("DG", 0, (dim,))))
-    for i in range(dim):
-        numerator = dolfinx.fem.assemble_vector(dolfinx.fem.form(source[i] * test * dx)).array
-        result.x.array[i::dim] = numerator / volume
-    result.x.scatter_forward()
-    return result
+    path = geodir / "PV_ED.stl"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} is missing: the pulmonary valve's surface comes with the mesh cache, "
+            f"so delete {geodir} and run main.py to generate it again",
+        )
+    try:
+        text = path.read_text()
+    except UnicodeDecodeError:
+        text = ""  # a binary STL
+    vertices = []
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and parts[0] == "vertex":
+            vertices.append([float(c) for c in parts[1:4]])
+    if not vertices or len(vertices) % 3:
+        raise ValueError(f"{path} holds no ASCII triangles (is it a binary STL?)")
+    triangles = np.array(vertices).reshape(-1, 3, 3)
+    area = 0.5 * np.linalg.norm(
+        np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]),
+        axis=1,
+    )
+    centroid = area @ triangles.mean(axis=1) / area.sum()
+    rotation = np.array(json.loads((geodir / "info_geometry.json").read_text())["rotation_matrix"])
+    return rotation @ centroid * 1e-3
 
 
-def eikonal_activation(
-    geometry: pulse.HeartGeometry,
-    f0,
-    s0,
-    run_settings: Mapping[str, Any],
-) -> dolfinx.fem.Function:
+def durrer_starts(t_end_ms: float, period_ms: float) -> list[float]:
+    """When the Durrer stimulus fires: every ``k * period_ms`` below ``t_end_ms``, one per
+    beat started."""
+    count = int(np.ceil(t_end_ms / period_ms - 1e-9))
+    return [k * period_ms for k in range(max(count, 1))]
+
+
+def durrer_activation(ep: ep_mesh.EPMesh, anterior_point: np.ndarray) -> EndocardialActivation:
+    """beat's :class:`~beat.activation_sequence.EndocardialActivation` on the EP mesh
+    (metres): Durrer's root sites on the LV and RV endocardium, beat's defaults for the
+    wave's speed and height, and the heart frame's anterior direction towards
+    ``anterior_point`` (:func:`pv_point`)."""
+    markers = ep.markers
+    return EndocardialActivation(
+        ep.mesh,
+        ep.facet_tags,
+        lv=markers["LV"][0],
+        rv=markers["RV"][0],
+        epi=markers["EPI"][0],
+        base=markers["BASE"][0],
+        anterior_point=anterior_point,
+        conduction_velocity=beat.units.ureg.Quantity(ENDOCARDIAL_CV, "mm/ms"),
+        max_height=ENDOCARDIAL_MAX_HEIGHT,
+        mesh_unit="m",
+    )
+
+
+def eikonal_activation(ep: ep_mesh.EPMesh, run_settings: Mapping[str, Any]) -> dolfinx.fem.Function:
     """Activation times (ms) of an eikonal solve from the whole LV and RV endocardium at
-    ``t0_ms``, on ``geometry.mesh`` (in metres).
-
-    ``f0`` and ``s0`` are the fibres and sheets on the mechanics' quadrature space; beat's
-    eikonal reads them at cell midpoints, so they are averaged onto vector DG0 first
-    (:func:`cell_mean_vector`) and renormalised, since the mean of unit vectors is
-    shorter, and the normal is ``f0 x s0``. The velocities are the settings'
-    ``cv_m_per_s``.
-    """
+    ``t0_ms``, on the EP mesh (in metres), along its own fibres, sheets and normals (DG0,
+    unit, which beat's eikonal reads at cell midpoints). The velocities are the settings'
+    ``cv_m_per_s``."""
     eikonal = run_settings["ep"]["eikonal"]
-    mesh = geometry.mesh
-    degree = run_settings["mechanics"]["quadrature_degree"]
-    f_mean, s_mean = (cell_mean_vector(field, mesh, degree) for field in (f0, s0))
-    f = f_mean / ufl.sqrt(ufl.dot(f_mean, f_mean))
-    s = s_mean - ufl.dot(s_mean, f) * f
-    s = s / ufl.sqrt(ufl.dot(s, s))
-    space = f_mean.function_space
-    directions = []
-    for vector in (f, s, ufl.cross(f, s)):
-        function = dolfinx.fem.Function(space)
-        function.interpolate(dolfinx.fem.Expression(vector, space.element.interpolation_points))
-        directions.append(function)
     cvs = eikonal["cv_m_per_s"]
-    assert geometry.facet_tags is not None  # the geometry is built with its facet tags
     return solve_eikonal(
-        mesh,
+        ep.mesh,
         tuple(beat.units.ureg.Quantity(cvs[k], "m/s") for k in ("fibre", "sheet", "normal")),
-        tuple(directions),
+        (ep.f0, ep.s0, ep.n0),
         [
-            Source((geometry.facet_tags, geometry.markers[name][0]), eikonal["t0_ms"])
+            Source((ep.facet_tags, ep.markers[name][0]), eikonal["t0_ms"])
             for name in eikonal["sources"]
         ],
         mesh_unit=run_settings["geometry"]["mesh_unit"],
@@ -917,9 +1453,20 @@ def eikonal_activation(
 # ---------------------------------------------------------------------------
 
 
-def log_fields(circuit_states: Sequence[str]) -> tuple[str, ...]:
+def transfer_names(crossings: Any) -> tuple[str, ...]:
+    """What crosses between EP and the backend, from the controller's resolved crossings:
+    the forward names, the backward names, and ``lmbda`` if it goes back to EP."""
+    return (
+        *crossings.forward,
+        *crossings.backward,
+        *(("lmbda",) if crossings.stretch_to_ep else ()),
+    )
+
+
+def log_fields(circuit_states: Sequence[str], transfer: Sequence[str] = ()) -> tuple[str, ...]:
     """``log.csv``'s columns, with a ``circuit_<name>`` column per circuit state, in the
-    circuit's order."""
+    circuit's order, and ``<name>_mean_ep``/``<name>_mean_mech`` per crossing in
+    ``transfer`` (:class:`TransferMeans`)."""
     return (
         "t_ms",
         *(f"V_{c}_mL" for c in CHAMBERS),
@@ -928,8 +1475,84 @@ def log_fields(circuit_states: Sequence[str]) -> tuple[str, ...]:
         "total_volume_mL",
         "conservation_drift",
         "Ta_mean_kPa",
+        *(f"{name}_mean_{side}" for name in transfer for side in ("ep", "mech")),
         "newton_iterations",
     )
+
+
+class TransferMeans:
+    """The volume mean of each crossing on both meshes, as ``<name>_mean_ep`` and
+    ``<name>_mean_mech``: the evidence that the transfer between the fine EP mesh and the
+    coarse mechanics mesh keeps what crosses.
+
+    EP's side is the mean over the EP mesh of what EP holds: the forward names as
+    ``missing_values()`` hands them over, the backward names in ``ode.missing_variables``
+    and ``lmbda`` in ``ode.parameters``. The mechanics' side is the mean of
+    ``backend.inputs`` or ``backend.outputs`` over the mechanics mesh, at ``mech_dx``.
+    The names are the controller's resolved crossings'.
+    """
+
+    def __init__(
+        self,
+        controller: SimulationController,
+        ep_module: Any,
+        ep: ep_mesh.EPMesh,
+        backend: Any,
+        mech_dx: Any,
+    ):
+        self.controller = controller
+        plan = controller.plan
+        self.plan = plan
+        self.ep_module = ep_module
+        self.names = transfer_names(plan.crossings)
+        V = plan.ode.v_ode.function_space
+        self.field = dolfinx.fem.Function(V)
+        comm = ep.mesh.comm
+        self.comm = comm
+        self.ep_form = dolfinx.fem.form(self.field * ufl.dx(domain=ep.mesh))
+        self.ep_volume = comm.allreduce(
+            dolfinx.fem.assemble_scalar(dolfinx.fem.form(ufl.as_ufl(1.0) * ufl.dx(domain=ep.mesh))),
+            op=MPI.SUM,
+        )
+        mech_mesh = backend.space.mesh
+        self.mech_forms = {}
+        for name in self.names:
+            source = (
+                backend.inputs[name] if name in plan.crossings.forward else backend.outputs[name]
+            )
+            self.mech_forms[name] = dolfinx.fem.form(source * mech_dx)
+        self.mech_volume = mech_mesh.comm.allreduce(
+            dolfinx.fem.assemble_scalar(dolfinx.fem.form(ufl.as_ufl(1.0) * mech_dx)),
+            op=MPI.SUM,
+        )
+
+    def ep_values(self, name: str) -> np.ndarray:
+        """The EP side's row for ``name``, one value per point of the EP ODE space."""
+        plan, ode, module = self.plan, self.plan.ode, self.ep_module
+        if name in plan.crossings.forward:
+            args = [self.controller.t, ode.values, ode.parameters]
+            if plan.crossings.backward:
+                args.append(ode.missing_variables)
+            return module.missing_values(*args)[module.provides[name]]
+        if name == "lmbda":
+            assert ode.parameters is not None
+            return ode.parameters[module.parameter["lmbda"]]
+        assert ode.missing_variables is not None
+        return ode.missing_variables[module.missing[name]]
+
+    def __call__(self) -> dict[str, float]:
+        row: dict[str, float] = {}
+        for name in self.names:
+            self.field.x.array[:] = self.ep_values(name)
+            row[f"{name}_mean_ep"] = (
+                self.comm.allreduce(dolfinx.fem.assemble_scalar(self.ep_form), op=MPI.SUM)
+                / self.ep_volume
+            )
+            row[f"{name}_mean_mech"] = (
+                self.comm.allreduce(dolfinx.fem.assemble_scalar(self.mech_forms[name]), op=MPI.SUM)
+                / self.mech_volume
+            )
+        return row
 
 
 # ---------------------------------------------------------------------------
@@ -952,6 +1575,13 @@ def main(argv: list[str] | None = None):
     outdir: Path = args.outdir
     dt_mech = args.dt_mech
 
+    def physics_or_refusal() -> dict[str, Any]:
+        result = physics(args)
+        refusal = ep_refusal(args, result["ep"]["mesh"])
+        if refusal is not None:
+            raise SystemExit(refusal)
+        return result
+
     # Everything that can refuse the run does so here: before any file is touched, and
     # before anything expensive is generated, built or compiled.
     strides, run_physics = demo_io.prepare_run(
@@ -964,7 +1594,7 @@ def main(argv: list[str] | None = None):
             "--save-every": (args.save_every, dt_mech),
             "--checkpoint-every": (args.checkpoint_every, dt_mech),
         },
-        physics=lambda: physics(args),
+        physics=physics_or_refusal,
         artifacts=OUTPUT_ARTIFACTS,
     )
     save_ep_every = strides["--save-every-ep"]
@@ -977,6 +1607,7 @@ def main(argv: list[str] | None = None):
         write_resolved_settings(outdir / "config.resolved.toml", run_settings)
     mechanics_settings = run_settings["mechanics"]
     circulation_settings = run_settings["circulation"]
+    ep_settings = run_settings["ep"]
     period = run_settings["period_ms"]
 
     cachedir = GEODIR / "cache"
@@ -987,7 +1618,10 @@ def main(argv: list[str] | None = None):
     # ---------------------------------------------------------
     # 1. Generated ODE code
     # ---------------------------------------------------------
-    modules = load_ode_modules(ODEFILE, HERE / "generated_odes" / ODEFILE.stem)
+    odefile = model_odefile()
+    generated_dir = HERE / "generated_odes" / odefile.stem
+    modules = load_ode_modules(odefile, generated_dir)
+    land = place(land_parameters(args.tref), modules)
 
     # ---------------------------------------------------------
     # 2. Geometry and the operating point
@@ -1002,15 +1636,78 @@ def main(argv: list[str] | None = None):
         f"Mesh end-diastolic volumes: LV {EDV['LV'] / mL:.1f} mL, RV {EDV['RV'] / mL:.1f} mL",
     )
 
+    fingerprint = operating_point_fingerprint(EDV, run_settings)
+    if comm.rank == 0:
+        discard_stale_operating_point(cachedir, fingerprint)
+    comm.barrier()
     circ_state, p_ED = circuit_operating_point(EDV, cachedir, comm, run_settings)
     logger.info(
         f"Circuit end-diastolic pressures: LV {p_ED['LV']:.2f} kPa, RV {p_ED['RV']:.2f} kPa",
     )
 
     u_pre = prestress(geometry, geo, p_ED, cachedir, comm, run_settings)
-    geometry.deform(u_pre)
+    if comm.rank == 0:
+        write_operating_point(cachedir, fingerprint)
+    comm.barrier()
+    # The P1 vector space's dof coordinates before and after the unloading, for the
+    # re-inflation error (unloading.json).
+    V_x = _vector_space(geometry.mesh, "P_1")
+    x_ed = V_x.tabulate_dof_coordinates()
+    # The fibres are the end-diastolic mesh's, pulled back to the unloaded one by
+    # F^-1 = I + grad u_pre, which is the gradient on the end-diastolic mesh: mapped
+    # before deform moves it, as PrestressProblem pulls them back (UNLOADING).
     f0 = pulse.utils.map_vector_field(f=geo.f0, u=u_pre, normalize=True, name="f0_unloaded")
     s0 = pulse.utils.map_vector_field(f=geo.s0, u=u_pre, normalize=True, name="s0_unloaded")
+    geometry.deform(u_pre)
+    x_unloaded = V_x.tabulate_dof_coordinates()
+
+    # ---------------------------------------------------------
+    # 3. EP's mesh, cell states and conductivities
+    # ---------------------------------------------------------
+    # Refined after the unloading, so the EP mesh is nested in the mechanics mesh.
+    ep = load_ep_mesh(geometry, args.ep_refine, comm, run_settings)
+    logger.info(
+        f"EP mesh: {ep.metadata['nodes']} nodes, {ep.metadata['cells']} cells, mean edge "
+        f"{ep.metadata['h_mm']:.2f} mm (the mechanics mesh refined {args.ep_refine} times); "
+        f"EP step: {args.ep_backend}, {args.ep_threads} thread(s)",
+    )
+    # A steady state and a conduction velocity are the whole cell's, so both are taken
+    # from the unsplit model, paced with the run's calibration and period.
+    full_model = cells.full_cell_model(odefile, generated_dir)
+    cell_values = {**land_parameters(args.tref), **ep_settings["ode_parameters"]}
+    steady_settings = ep_settings["steady_state"]
+    start = time.perf_counter()
+    steady = cells.steady_states(
+        full_model,
+        cell_values,
+        cachedir / "steady_states",
+        period_ms=steady_settings["bcl_ms"],
+        dt_ms=steady_settings["dt_ms"],
+        beats=steady_settings["beats"],
+    )
+    logger.info(
+        f"Steady states of {sorted(cells.CELLTYPES)} in {time.perf_counter() - start:.1f} s",
+    )
+    check_mechanics_at_rest(steady, full_model, modules.mechanics)
+    calibration_settings = ep_settings["calibration"]
+    targets = calibration_settings["targets_mm_per_ms"]
+    start = time.perf_counter()
+    calibration = cells.calibrate(
+        full_model,
+        cell_values,
+        steady[cells.CELLTYPES["endo"]],
+        h_mm=ep.metadata["h_mm"],
+        dt_ms=run_settings["dt_ep"],
+        targets_mm_per_ms=(targets["longitudinal"], targets["transverse"]),
+        rtol=calibration_settings["rtol"],
+        start=calibration_settings["start"],
+        path=ep_mesh_folder(args.ep_refine) / CALIBRATION_FILE,
+    )
+    logger.info(
+        f"Conductivities {calibration['conductivities']} (S/m, chi 1/m) give "
+        f"{calibration['velocities_mm_per_ms']} mm/ms on a {calibration['h_mm']:.2f} mm slab, "
+        f"against {targets} ({time.perf_counter() - start:.1f} s)",
+    )
 
     if not args.restart:
         # A restart takes the configuration, the pressures and the circuit state from
@@ -1031,20 +1728,37 @@ def main(argv: list[str] | None = None):
             f"Inflated to LV {V0['LV']:.2f} mL at {p_inflated[0] / mmHg:.2f} mmHg, "
             f"RV {V0['RV']:.2f} mL at {p_inflated[1] / mmHg:.2f} mmHg",
         )
+        u_inflated = dolfinx.fem.Function(V_x)
+        u_inflated.interpolate(inflation.u)
+        unloading = {
+            "unloaded_volumes_mL": {c: unloaded[c] / mL for c in CHAMBERS},
+            "ed_volumes_mL": {c: EDV[c] / mL for c in CHAMBERS},
+            "p_ED_mmHg": {c: p_ED[c] * 1e3 / mmHg for c in CHAMBERS},
+            "inflated_volumes_mL": V0,
+            "inflated_pressures_mmHg": {c: p / mmHg for c, p in zip(CHAMBERS, p_inflated)},
+            "reinflation_error_mm": reinflation_error_mm(
+                x_ed,
+                x_unloaded,
+                u_inflated.x.array.reshape(-1, 3),
+            ),
+        }
+        if comm.rank == 0:
+            (outdir / "unloading.json").write_text(json.dumps(unloading, indent=4))
 
     # ---------------------------------------------------------
-    # 3. The coupled mechanics problem
+    # 4. The coupled mechanics problem
     # ---------------------------------------------------------
-    tref = modules.mechanics.init_parameter_values()[modules.mechanics.parameter["Tref"]]
     backend = GeneratedActivation(
         modules.mechanics,
         geometry.mesh,
         f0,
         quadrature_degree=mechanics_settings["quadrature_degree"],
-        parameters={"Tref": args.tref * float(tref)},
+        parameters=land["mechanics"],
         scheme=args.scheme,
     )
-    logger.info(f"Tref = {args.tref} x {float(tref)} kPa")
+    logger.info(f"Tref = {args.tref} x {LAND_CALIBRATION['Tref']} Pa")
+    # The backend's states start at the mechanics half's defaults, which are its states in
+    # the steady states (check_mechanics_at_rest).
     circuit = GotranxCirculation(
         ode_file=regazzoni2020.ODE_FILE,
         parameters=circulation_settings["parameters"],
@@ -1096,29 +1810,45 @@ def main(argv: list[str] | None = None):
                 state.x.array[:] = value
 
     # ---------------------------------------------------------
-    # 4. EP and the controller
+    # 5. EP and the controller
     # ---------------------------------------------------------
-    # P1: values going back to EP are averaged onto the EP ODE space, which the
-    # transfer plan supports for P1 and DG0 only.
-    ep_ode_space = dolfinx.fem.functionspace(
-        geometry.mesh,
-        tuple(run_settings["ep"]["ode_element"]),
+    # Each node starts from its cell type's steady state, with its celltype; the EP half
+    # takes its states from the unsplit model's by name.
+    celltype = ep.celltype.x.array
+    ep_values = ep_parameter_values(land["ep"], run_settings, args.ep_mode)
+    ep_states = node_columns(
+        {t: cells.states_by_name(states, full_model, modules.ep) for t, states in steady.items()},
+        celltype,
     )
-    t_a = (
-        None
-        if args.ep_mode == "synchronous"
-        else eikonal_activation(geometry, f0, s0, run_settings)
+    ep_parameters = node_columns(
+        {t: cells.cell_parameters(modules.ep, ep_values, t) for t in steady},
+        celltype,
     )
+    activation = None
+    starts_ms: list[float] = []
+    if args.ep_mode == "durrer":
+        anterior_point = pv_point(GEODIR)
+        logger.info(f"Durrer's anterior point, the pulmonary valve's centroid: {anterior_point}")
+        activation = durrer_activation(ep, anterior_point)
+        starts_ms = durrer_starts(args.t_end, PERIOD)
+    t_a = eikonal_activation(ep, run_settings) if args.ep_mode in ("re+", "re-") else None
     ep_solver = make_ep_solver(
         modules.ep,
-        ep_ode_space,
-        f0,
-        geometry.dx,
+        ep,
+        calibration["conductivities"],
         run_settings,
         args.ep_mode,
-        t_a,
+        fun=ep_step(args, odefile, generated_dir, modules.ep),
+        states=ep_states,
+        parameters=ep_parameters,
+        t_a=t_a,
+        activation=activation,
+        starts_ms=starts_ms,
     )
     ode = dolfin_ode_solver(ep_solver)  # the wrapped ODE solver under reaction-eikonal EP
+    # P1 on the EP mesh: values going back to EP are averaged onto the EP ODE space, which
+    # the transfer plan supports for P1 and DG0 only.
+    ep_ode_space = ode.v_ode.function_space
     clock = CirculationClock(
         problem,
         time_unit=circulation_settings["time_unit"],
@@ -1152,7 +1882,6 @@ def main(argv: list[str] | None = None):
             "split": "zetasplit",
             "scheme": args.scheme,
             "ep": args.ep_mode,
-            **({} if t_a is None else {"total_activation_ms": float(t_a.x.array.max())}),
             "dt_mech_ms": dt_mech,
             "t_end_ms": args.t_end,
             "regime": {
@@ -1167,7 +1896,8 @@ def main(argv: list[str] | None = None):
     # The recorder's rows and snapshots are restored with the rest of the run.
     checkpointer = Checkpointer(controller, outdir, physics=run_physics, extra=[recorder])
     results = ResultsWriter(outdir)
-    log = CsvLog(outdir / "log.csv", log_fields(circuit.state_names))
+    transfer = TransferMeans(controller, modules.ep, ep, backend, geometry.dx)
+    log = CsvLog(outdir / "log.csv", log_fields(circuit.state_names, transfer.names))
     newton_its = 0
 
     timings = {"ep_ode_s": 0.0, "ep_pde_s": 0.0, "mech_s": 0.0}
@@ -1177,14 +1907,9 @@ def main(argv: list[str] | None = None):
     problem.solve = accumulate_time(problem.solve, timings, "mech_s")  # type: ignore[method-assign]
 
     # ---------------------------------------------------------
-    # 5. Recording
+    # 6. Recording
     # ---------------------------------------------------------
-    volume_forms = {
-        c: dolfinx.fem.form(
-            geometry.volume_form(u=problem.u) * geometry.ds(geometry.markers[c][0]),
-        )
-        for c in CHAMBERS
-    }
+    volume_forms = cavity_volume_forms(geometry, problem.u)
     myocardium = comm.allreduce(
         dolfinx.fem.assemble_scalar(dolfinx.fem.form(ufl.as_ufl(1.0) * geometry.dx)),
         op=MPI.SUM,
@@ -1229,6 +1954,7 @@ def main(argv: list[str] | None = None):
         row["Ta_mean_kPa"] = (
             comm.allreduce(dolfinx.fem.assemble_scalar(tension_form), op=MPI.SUM) / myocardium
         )
+        row |= transfer()
         row["newton_iterations"] = newton_iterations
         return row
 
@@ -1249,6 +1975,27 @@ def main(argv: list[str] | None = None):
         "stiffness_kPa": backend.stiffness_kPa,
     }
 
+    # What crosses, saved every --save-every: each forward name on the EP mesh (as
+    # missing_values() hands it over), what the backend received (input_<name>) and the
+    # lambda EP holds.
+    crossing_fields = {
+        **{
+            name: dolfinx.fem.Function(ep_ode_space, name=name)
+            for name in controller.plan.crossings.forward
+        },
+        **{f"input_{name}": backend.inputs[name] for name in controller.plan.crossings.forward},
+    }
+    if controller.plan.crossings.stretch_to_ep:
+        crossing_fields["lmbda_ep"] = dolfinx.fem.Function(ep_ode_space, name="lmbda_ep")
+
+    def save_crossings(t: float) -> None:
+        for name, f in crossing_fields.items():
+            if name == "lmbda_ep":
+                f.x.array[:] = transfer.ep_values("lmbda")
+            elif not name.startswith("input_"):
+                f.x.array[:] = transfer.ep_values(name)
+        results.write(t, crossing_fields)
+
     def save_ep(t: float) -> None:
         for name, f in ep_fields.items():
             f.x.array[:] = ode.values[ep_rows[name]]
@@ -1257,6 +2004,7 @@ def main(argv: list[str] | None = None):
     def write_initial() -> None:
         save_ep(controller.t)
         results.write(controller.t, mechanics_fields)
+        save_crossings(controller.t)
         log_step(controller.t, 0)
 
     # A refused or failed restore leaves the folder as it was: nothing below it, neither
@@ -1267,7 +2015,7 @@ def main(argv: list[str] | None = None):
         log,
         results,
         restart=args.restart,
-        result_names=[*EP_RESULTS, *MECHANICS_RESULTS],
+        result_names=[*EP_RESULTS, *MECHANICS_RESULTS, *crossing_fields],
         write_initial=write_initial,
     )
     rows.extend(resumed)
@@ -1286,6 +2034,7 @@ def main(argv: list[str] | None = None):
         row = log_step(t, newton_iterations)
         if step % save_every == 0:
             results.write(t, mechanics_fields)
+            save_crossings(t)
         if step % 25 == 0 or step == 1:
             logger.info(
                 f"t={t:6.1f} ms  LV {row['V_LV_mL']:6.1f} mL {row['p_LV_mmHg']:6.1f} mmHg  "
@@ -1295,7 +2044,7 @@ def main(argv: list[str] | None = None):
             )
 
     # ---------------------------------------------------------
-    # 6. Run
+    # 7. Run
     # ---------------------------------------------------------
     # The run is round(t_end / dt_mech) steps from t = 0, so a restart at or past it
     # takes none.
@@ -1329,9 +2078,14 @@ def main(argv: list[str] | None = None):
                 columns(),
                 t_fail,
                 ep=args.ep_mode,
-                t_a=None if t_a is None else t_a.x.array,
             )
             summary["tref_scale"] = args.tref
+            summary["ep_mesh"] = {
+                **ep.metadata,
+                "conductivities": calibration["conductivities"],
+                "velocities_mm_per_ms": calibration["velocities_mm_per_ms"],
+            }
+            summary["ep_step"] = {"backend": args.ep_backend, "threads": args.ep_threads}
             if comm.rank == 0:
                 (outdir / "summary.json").write_text(json.dumps(summary, indent=4))
             logger.info(f"Summary: {json.dumps(summary, indent=2)}")

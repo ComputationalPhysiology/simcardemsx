@@ -80,10 +80,6 @@ HERE = Path(__file__).resolve().parent
 # nothing.
 sys.path.insert(0, str(HERE.parent))
 from demo_io import (  # noqa: E402
-    GRID,
-    INK,
-    INK_SECONDARY,
-    SERIES,
     animate,
     drawing_provenance,
     media_available,
@@ -91,6 +87,9 @@ from demo_io import (  # noqa: E402
     result_functions,
     write_media_provenance,
     write_p1_fields,
+)
+from demo_io import (
+    plot_ecg as plot_ecg_layout,
 )
 
 from rodero_05.case import CELLTYPES, Case, electrodes, load_case  # noqa: E402
@@ -450,33 +449,14 @@ def write_fields_and_traces(
 
 
 def plot_ecg(rows: Sequence[Mapping[str, float]], path: Path) -> None:
-    """The twelve leads over time, in physcardems' 3 x 4 layout, each on its own y-axis
-    (a shared scale flattens the small leads), with a shared time
-    axis. Uses matplotlib's ``Figure`` API, with no pyplot."""
-    from matplotlib.figure import Figure
-
-    t = np.array([row["t_ms"] for row in rows])
-    fig = Figure(figsize=(12.0, 6.5), layout="constrained")
-    axes = fig.subplots(3, 4, sharex=True, sharey=False)
-    for r, leads in enumerate(ECG_LAYOUT):
-        for c, lead in enumerate(leads):
-            ax = axes[r, c]
-            ax.axhline(0.0, color=GRID, linewidth=1.0)
-            ax.plot(t, [row[lead] for row in rows], color=SERIES, linewidth=1.5)
-            ax.set_title(lead, loc="left", fontsize=10, color=INK)
-            ax.grid(True, color=GRID, linewidth=0.6)
-            ax.set_axisbelow(True)
-            for side in ("top", "right"):
-                ax.spines[side].set_visible(False)
-            for side in ("left", "bottom"):
-                ax.spines[side].set_color(INK_SECONDARY)
-            ax.tick_params(colors=INK_SECONDARY, labelcolor=INK_SECONDARY, labelsize=8)
-            if c == 0:
-                ax.set_ylabel("potential (scaled)", color=INK_SECONDARY, fontsize=8)
-            if r == len(ECG_LAYOUT) - 1:
-                ax.set_xlabel("t (ms)", color=INK_SECONDARY)
-    fig.suptitle("Pseudo-ECG (G = I, sigma_b = 1)", x=0.0, ha="left", fontsize=11, color=INK)
-    fig.savefig(path, dpi=150)
+    """The twelve leads over time, in physcardems' 3 x 4 layout (:data:`ECG_LAYOUT`), each
+    on its own y-axis, with a shared time axis (:func:`demo_io.plot_ecg`)."""
+    plot_ecg_layout(
+        rows,
+        path,
+        ECG_LAYOUT,
+        title="Pseudo-ECG (G = I, sigma_b = 1)",
+    )
 
 
 #: A vertical colour bar at the right edge, clear of the heart.

@@ -7,17 +7,20 @@ ToR-ORd's CellML is licensed GPL-3.0-only and this repository is MIT, so the com
 (gitignored) or a folder of the caller's.
 
 :func:`place` puts Land's calibration on each side of a split, and :func:`initial_states`
-gives the initial states the composed model needs set.
+gives the initial states the composed model needs set. :func:`composed_odefile` is the
+file a run reads, with the refusals of the examples, and :func:`cell_model_settings` what
+a run's physics hold of the cell model.
 """
 
 from __future__ import annotations
 
 import functools
+import hashlib
 import os
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import gotranx
 
@@ -163,3 +166,38 @@ def place(values: Mapping[str, float], modules: ODEModules) -> dict[str, dict[st
 def initial_states(module) -> dict[str, float]:
     """:data:`INITIAL_STATES` restricted to the module's own states."""
     return {k: v for k, v in INITIAL_STATES.items() if k in module.state}
+
+
+def cell_model_settings(split: str | None) -> dict[str, Any]:
+    """The cell model: ToR-ORd + Land composed from odezoo as ``split`` (the versions,
+    the glue file's sha256, Land's calibration and the initial states, all of which the
+    run applies), or, for ``None``, a hand-made ``--odefile``, which the ``.ode`` hash in
+    the example's settings identifies."""
+    if split is None:
+        return {"source": "file"}
+    return {
+        "source": "composed",
+        "split": split,
+        "odezoo": dict(ODEZOO_VERSIONS),
+        "glue_sha256": hashlib.sha256((ODEFILES / "torord_land.glue.ode").read_bytes()).hexdigest(),
+        "land_calibration": dict(LAND_CALIBRATION),
+        "initial_states": dict(INITIAL_STATES),
+    }
+
+
+def composed_odefile(split: str) -> Path:
+    """The composed ``split``'s ``.ode`` file (:func:`torord_land`), written into
+    ``COMPOSED_DIR`` (composed from odezoo once per process).
+
+    Raises ``SystemExit`` with the reason, in :func:`demo_io.prepare_run`'s style, if
+    odezoo is not installed or cannot fetch the models.
+    """
+    if odezoo is None:
+        raise SystemExit(
+            f"The composed {split} split needs odezoo, which is not installed: "
+            "pip install odezoo (or the demo extra), or run a hand-made --odefile",
+        )
+    try:
+        return torord_land(split)
+    except RuntimeError as error:
+        raise SystemExit(f"Cannot compose the {split} split: {error}") from error

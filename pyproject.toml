@@ -29,13 +29,18 @@ dependencies = [
     # simcardemsx.checkpoint calls (restart_functions/restart_metadata, and pulse's
     # CycleController.state_dict); SimulationController.step() snapshots through it.
     # beat 0.9.0 replaced beat.ecg.Leads12 with twelve_lead(), which rodero_05's post.py uses.
-    "fenicsx-pulse>=0.11.1",
+    # pulse 0.12.0 closes an open cavity with a flat lid, so its volume does not depend on
+    # the origin, and 0.13.1's PrestressProblem pulls back the fibres it is given: the BiV's
+    # operating point needs both (circulation_biv.main.UNLOADING).
+    "fenicsx-pulse>=0.13.1",
     # 0.11.0 is the first release with beat.reaction_eikonal.
     # 0.13.0 adds FootCurrentODESolver(period=...), which the BiV and rodero_05 R-E options use.
     # 0.14.0 makes Strang splitting the default; simcardemsx passes splitting="strang" explicitly.
     # 0.15.0 adds Source(t0=<P1 Function>) and EndocardialActivation.volume_activation_times,
     # which rodero_05's Durrer activation uses.
-    "fenicsx-beat>=0.15.0",
+    # 0.16.0 is the first release whose C backend compiles a split model's missing variables,
+    # which compile_ep_scheme uses.
+    "fenicsx-beat>=0.16.0",
     # crossbridge backs the Ca_i-split activation backend and is imported at
     # package import time via simcardemsx.backends. 0.3.3 is the first release whose
     # RDQ20MF can take a step longer than its 25 us RU step (gate X2), and 0.3.4 the

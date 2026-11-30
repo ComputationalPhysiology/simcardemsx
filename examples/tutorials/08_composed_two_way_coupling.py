@@ -739,3 +739,5 @@ for split in SPLITS:
 # - [Why the coupling scheme matters](02_coupling_schemes_0d.ipynb) shows, in 0D, why it
 #   matters what is lagged a step: a contraction model stepped at the previous step's
 #   stretch does not converge once its active stiffness exceeds the passive stiffness.
+# - The [slab](../applications/slab.md) and [BiV](../applications/circulation-biv.md)
+#   applications run this composed model, the slab under each of the three splits.
