@@ -262,6 +262,14 @@ def solve(
         e_hist[k + 1] = e_new
         Ta_hist[k + 1] = Ta
         Ka_hist[k + 1] = Ka
+        if not np.isfinite(e_new):
+            # The naive scheme's blow-up has left the strain domain, so the run
+            # has ended: what follows is undefined, and the contraction model is
+            # not stepped from a non-finite length (crossbridge 0.7 refuses one).
+            e_hist[k + 2 :] = np.nan
+            Ta_hist[k + 2 :] = np.nan
+            Ka_hist[k + 2 :] = np.nan
+            break
 
     return Result(
         t=ts,
