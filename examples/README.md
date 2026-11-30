@@ -31,7 +31,8 @@ render off screen: if VTK cannot open a window, see `docs/README.md`.
 
 Larger programs with a command line, output in the layout of the pulse and beat CLIs
 (`results.h5`, `log.csv`, …), checkpoints and restarts, and a `post.py` that replots a
-finished run. Run each from its own directory.
+finished run. Run each from its own directory. The [user guide](https://computationalphysiology.github.io/simcardemsx/overview/)
+explains the pieces they put together.
 
 | Example | What it is |
 | --- | --- |
@@ -55,7 +56,10 @@ same one. See each application's README.
 ## Shared files
 
 - [`odefiles/`](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples/odefiles): the ToR-ORd + Land cell model, split three ways. Each file
-  marks a different set of states as the `mechanics` component (see tutorial 1).
+  marks a different set of states as the `mechanics` component (see the
+  [cell-model tutorial](https://computationalphysiology.github.io/simcardemsx/cell-model/)). `composed.py` composes the same
+  model from published odezoo models at first run and splits it, for the slab and the BiV
+  (the [models guide](https://computationalphysiology.github.io/simcardemsx/models/)).
   `tt06_land.glue.ode` is the glue with which tutorial 7 composes TT06 and Land
   (`gotranx.compose`), and `torord_land.glue.ode` the glue with which tutorial 8
   composes ToR-ORd and Land, coupled both ways.

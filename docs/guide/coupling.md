@@ -17,8 +17,10 @@ contracting tissue, the scheme is not convergent: it oscillates from one step to
 next, and a smaller time step makes it worse. The oscillation is easy to mistake for a
 Newton tolerance problem or a mesh problem.
 
-[Tutorial 2](../tutorials/02_coupling_schemes_0d.ipynb) shows this in 0D and
-[tutorial 3](../tutorials/03_single_element.ipynb) on a finite element.
+[The 0D coupling tutorial](../tutorials/02_coupling_schemes_0d.ipynb) shows this in 0D,
+[the single-element tutorial](../tutorials/03_single_element.ipynb) on a finite element,
+and [the scheme comparison](../applications/scheme-comparison.md) measures how each scheme
+converges.
 
 ## The three schemes
 

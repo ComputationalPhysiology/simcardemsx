@@ -39,7 +39,8 @@ is stepped by EP. `simcardemsx.ode_model.load_ode_modules(odefile, output_dir)` 
 file there and generates two modules:
 
 - `ep_model.py`, NumPy code with gotranx's second-order `rush_larsen_2` scheme, for
-  `beat.odesolver.DolfinODESolver`;
+  `beat.odesolver.DolfinODESolver`, which can also be compiled to C
+  ([Electrophysiology](ep.md));
 - `mechanics_model.py`, gotranx's generalized Rush-Larsen scheme printed as **UFL** expressions, so the step can
   be evaluated symbolically on the mechanics mesh and differentiated by Newton.
 
@@ -60,8 +61,32 @@ the true stretch of the mechanics mesh. On the Ca$_i$ split, EP sees the contrac
 only through the troponin buffering flux `J_TRPN`. That split is also the one the NumPy
 crossbridge models of `CrossbridgeSegregated` plug into.
 
-[Tutorial 1](../tutorials/01_cell_model.ipynb) runs the whole cell, and
-then each split.
+[The cell-model tutorial](../tutorials/01_cell_model.ipynb) runs the whole cell, and then
+each split.
+
+### Composing a cell model from published models
+
+The slab and the BiV applications do not use these files. They compose ToR-ORd + Land at
+their first run from the published models in
+[odezoo](https://github.com/ComputationalPhysiology/odezoo), a registry of cell models in
+gotranx's format, pinned by version. `examples/odefiles/composed.py` fetches the two
+models, joins them with `gotranx.compose` and a short glue file
+(`odefiles/torord_land.glue.ode`, which couples them both ways, as Margara et al. (2021)
+do), and splits the result with gotranx's `ODE.split`. No composed file is committed,
+because ToR-ORd's CellML is licensed GPL-3.0 and this repository MIT, so the first run
+needs network access. The composed model's names follow the published models, not the
+hand-made files:
+
+| `--split` | EP → mechanics | Mechanics → EP |
+| --- | --- | --- |
+| `zeta` | `S`, `W` | `Zs`, `Zw`, $\lambda$ |
+| `cai` | `cai` | `J_TRPN`, $\lambda$ |
+| `catrpn` | `CaTRPN` | $\lambda$ |
+
+The [reaction-eikonal tutorial](../tutorials/07_reaction_eikonal_slab.ipynb) composes a
+model of its own this way (TT06 + Land), and the [composed two-way coupling
+tutorial](../tutorials/08_composed_two_way_coupling.ipynb) composes ToR-ORd + Land, splits
+it two ways and checks it against the hand-made files.
 
 ### Writing your own split
 
@@ -108,6 +133,9 @@ documentation](https://finsberg.github.io/fenicsx-pulse) for the full list.
 - G. A. Holzapfel and R. W. Ogden. Constitutive modelling of passive myocardium: a
   structurally based framework for material characterization. *Phil. Trans. R. Soc. A*
   367, 3445–3475 (2009).
+- F. Margara et al. In-silico human electro-mechanical ventricular modelling and
+  simulation for drug-induced pro-arrhythmia and inotropic risk assessment. *Prog.
+  Biophys. Mol. Biol.* 159, 58–74 (2021).
 - F. Regazzoni and A. Quarteroni. An oscillation-free fully staggered algorithm for
   velocity-dependent active models of cardiac mechanics. *Comput. Methods Appl. Mech.
   Eng.* 373, 113506 (2021).

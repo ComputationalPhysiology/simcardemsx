@@ -2,12 +2,18 @@
 
 Cardiac electro-mechanics in [FEniCSx](https://fenicsproject.org).
 
+[![One beat of a biventricular heart in a closed-loop circulation](examples/circulation_biv/media/biv_clip.gif)](https://computationalphysiology.github.io/simcardemsx/circulation-biv/)
+
+*One beat of a biventricular heart in a closed-loop circulation, cut along its long axis:
+the membrane potential on a fine EP mesh (left) and the displacement on the mechanics mesh
+(right). From the [BiV application](https://computationalphysiology.github.io/simcardemsx/circulation-biv/).*
+
 simcardemsx couples a model of cardiac electrophysiology (EP) to a model of tissue
 mechanics, with the contraction of each cell in between. It does not solve either
 physics itself. It connects two solvers that do:
 
 - [fenicsx-beat](https://github.com/finsberg/fenicsx-beat) for EP (the monodomain
-  model);
+  model, or reaction-eikonal EP);
 - [fenicsx-pulse](https://github.com/finsberg/fenicsx-pulse) for the mechanics, from a
   single element to a beating heart in a circulation model.
 
@@ -23,16 +29,41 @@ coupled with the stabilized scheme of the same paper instead.
 
 📖 **Documentation**: <https://computationalphysiology.github.io/simcardemsx>
 
+## How it fits together
+
+```mermaid
+flowchart LR
+    zoo["published models<br/>(odezoo) + glue"] -.->|"gotranx compose"| ode
+    ode[".ode cell model<br/>EP + contraction"] -->|"split, generate"| ep["EP half<br/>NumPy or C"]
+    ode -->|"split, generate"| ufl["contraction half<br/>UFL"]
+    ep --> beat["beat: EP<br/>monodomain or reaction-eikonal<br/>on the EP mesh"]
+    ufl --> backend["activation backend"]
+    xb["crossbridge<br/>NumPy models"] --> backend
+    beat <-->|"calcium, crossbridges, … ⇄ stretch, …"| backend
+    backend --> pulse["pulse: mechanics<br/>static or dynamic<br/>on the mechanics mesh"]
+    pulse <--> circ["0D circulation<br/>or cardiac cycle"]
+```
+
+A `SimulationController` takes the time steps: EP steps up to the next mechanics step,
+what crosses is moved between the two meshes, and the mechanics is solved with the
+contraction model inside its Newton iteration. The
+[user guide](https://computationalphysiology.github.io/simcardemsx/overview/) explains each piece.
+
 ## Features
 
-- One `.ode` file for the whole cell, split anywhere between EP and contraction.
-  Which variables cross between the two sides is read off the generated code, not
-  configured by hand.
-- Separate meshes and time steps for EP and mechanics.
-- Three coupling schemes: monolithic (the default), stabilized segregated, and the
-  naive segregated scheme for comparison.
-- Static and dynamic mechanics, closed-loop circulation (Regazzoni's 0D circuit) and
-  open-loop cardiac cycles, through pulse.
+- One `.ode` file for the whole cell, written by hand or composed from published models
+  with gotranx, and split anywhere between EP and contraction. Which variables cross
+  between the two sides is read off the generated code, not configured by hand.
+- Separate meshes and time steps for EP and mechanics, such as a fine EP mesh nested in a
+  coarse mechanics mesh.
+- EP from beat: the monodomain model or reaction-eikonal EP, activated by a stimulus, an
+  eikonal solve or Durrer's endocardial sequence, with the cell model stepped in NumPy or
+  in compiled C.
+- Three coupling schemes: monolithic (the default), stabilized segregated, and the naive
+  segregated scheme for comparison. The contraction model is the `.ode` file's own, or
+  one of crossbridge's.
+- Static and dynamic mechanics, prestressing to the unloaded state, closed-loop
+  circulation (Regazzoni's 0D circuit) and open-loop cardiac cycles, through pulse.
 - Rollback of a failed time step, and checkpoints that a run continues from in a new
   process (bit for bit under pulse's default direct solver).
 
@@ -40,11 +71,17 @@ coupled with the stabilized scheme of the same paper instead.
 
 Each image links to the page of the application that made it.
 
-[![The Niederer slab: ToR-ORd + Land with the three splits](examples/slab/media/splits.gif)](https://computationalphysiology.github.io/simcardemsx/slab/)
+| | |
+| --- | --- |
+| [![A slab contracting under each of three splits of the cell model](examples/slab/media/splits.gif)](https://computationalphysiology.github.io/simcardemsx/slab/) | [![A Rodero biventricular heart through the cardiac cycle](examples/rodero_05/media/rodero_heart.gif)](https://computationalphysiology.github.io/simcardemsx/rodero/) |
+| **[Slab](https://computationalphysiology.github.io/simcardemsx/slab/)**: ToR-ORd + Land composed from published models and split three ways, coloured by the active tension. | **[Rodero BiV](https://computationalphysiology.github.io/simcardemsx/rodero/)**: a heart from a virtual cohort through the five phases of the cardiac cycle, with reaction-eikonal activation. |
 
-[![A Rodero BiV through the cardiac cycle](examples/rodero_05/media/rodero_heart.gif)](https://computationalphysiology.github.io/simcardemsx/rodero/)
+[![On one element, the error of each coupling scheme against a monolithic reference as the time step shrinks](examples/scheme_comparison/media/element_static-zetasplit_error_vs_dt.png)](https://computationalphysiology.github.io/simcardemsx/scheme-comparison/)
 
-[![A BiV beating in a closed-loop circulation](examples/circulation_biv/media/biv_clip.gif)](https://computationalphysiology.github.io/simcardemsx/circulation-biv/)
+**[Coupling schemes](https://computationalphysiology.github.io/simcardemsx/scheme-comparison/)**: on one soft element, the error of each
+scheme against a monolithic reference as the time step shrinks. The naive segregated scheme
+(open squares) fails at every time step, while the stabilized one converges at first
+order.
 
 ## Installation
 
@@ -113,18 +150,19 @@ while controller.t < 200.0:
     controller.step()
 ```
 
-The [tutorials](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples) build this up step by step, from one cell to a
+The [tutorials](https://computationalphysiology.github.io/simcardemsx/cell-model/) build this up step by step, from one cell to a
 coupled slab.
 
 ## Examples
 
-[`examples/`](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples) holds eight short tutorials and four larger
-applications:
+[`examples/`](https://github.com/ComputationalPhysiology/simcardemsx/tree/main/examples) holds eight short tutorials, executed when the
+documentation is built, and four larger applications:
 
-- an electro-mechanical slab, for any split, scheme or contraction model;
-- a biventricular heart beating in a closed-loop circulation;
-- a biventricular heart from the Rodero cohort, driven through the cardiac cycle;
-- a convergence study of the coupling schemes.
+- [an electro-mechanical slab](https://computationalphysiology.github.io/simcardemsx/slab/), for any split, scheme or contraction model;
+- [a biventricular heart from the Rodero cohort](https://computationalphysiology.github.io/simcardemsx/rodero/), driven through the
+  cardiac cycle;
+- [a convergence study of the coupling schemes](https://computationalphysiology.github.io/simcardemsx/scheme-comparison/);
+- [a biventricular heart beating in a closed-loop circulation](https://computationalphysiology.github.io/simcardemsx/circulation-biv/).
 
 ## Development
 

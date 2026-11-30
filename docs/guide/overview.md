@@ -4,17 +4,17 @@ title: How simcardemsx works
 
 A simulation couples two solvers, each on its own mesh and with its own time step, and
 exchanges state between them once every mechanics step. This page names the pieces and
-shows how a time step goes. The pages after it describe the [models](models.md), the
-[coupling schemes](coupling.md), and [mechanics, circulation and
-output](mechanics.md).
+shows how a time step goes. The pages after it describe the [models](models.md),
+[electrophysiology](ep.md), the [coupling schemes](coupling.md), and [mechanics,
+circulation and output](mechanics.md).
 
 ## The pieces
 
 | Piece | What it is | Where it comes from |
 | --- | --- | --- |
-| Cell model | One gotranx `.ode` file with EP and contraction, one component marked `"mechanics"` | Your own, or `examples/odefiles/` |
+| Cell model | One gotranx `.ode` file with EP and contraction, one component marked `"mechanics"` | Your own, `examples/odefiles/`, or composed from published models ([Models](models.md)) |
 | Generated modules | The EP half as NumPy code and the contraction half as UFL, written by `load_ode_modules` | `simcardemsx.ode_model` |
-| EP solver | A `beat.SplittingSolver`, whose ODE half steps the EP module at every node | fenicsx-beat |
+| EP solver | A `beat.SplittingSolver`, whose ODE half steps the EP module at every node, monodomain or reaction-eikonal ([Electrophysiology](ep.md)) | fenicsx-beat |
 | Activation backend | Owns the contraction states, and turns them into an active stress for pulse | `simcardemsx.backends` |
 | Mechanics problem | A `pulse.StaticProblem` or `pulse.DynamicProblem` whose active model is the backend | fenicsx-pulse |
 | Mechanics driver | How one mechanics step is taken: a plain solve, a circulation clock, or a cycle controller | `simcardemsx.mechanics` |
@@ -86,7 +86,8 @@ When the controller is built it checks that:
 - $\Delta t_{mech}$ is a whole multiple of $\Delta t_{ep}$;
 - a `DynamicProblem`'s own time step equals $\Delta t_{mech}$;
 - the backend's quadrature degree is the mechanics form's;
-- the EP solver's ODE solver is a `beat.odesolver.DolfinODESolver`.
+- the EP solver's ODE solver is a `beat.odesolver.DolfinODESolver`, or beat's
+  reaction-eikonal `FootCurrentODESolver` around one.
 
 ## Units
 
