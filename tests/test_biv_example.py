@@ -149,9 +149,16 @@ def test_refuses_a_save_interval_off_the_step_before_building(tmp_path, no_build
     assert list(outdir.iterdir()) == []
 
 
-def test_refuses_a_restart_without_a_checkpoint_before_building(tmp_path, no_build):
+def test_refuses_a_restart_without_a_checkpoint_before_building(
+    tmp_path,
+    no_build,
+    monkeypatch,
+):
     """``--restart`` into a folder with no checkpoint is refused before anything is
     built or written."""
+    # The EP's own refusals (no cached EP mesh and no ldrb, no compiler) come first and
+    # have their own tests; without the BiV cache, as in CI, they would answer here.
+    monkeypatch.setattr(biv, "ep_refusal", lambda args, recipe: None)
     with pytest.raises(SystemExit) as refusal:
         biv.main(["--t-end", "4", "--restart", "--outdir", str(tmp_path)])
     assert "No checkpoint to restart from" in str(refusal.value)

@@ -105,6 +105,8 @@ def refine_nested(
             mesh,
             option=dolfinx.mesh.RefinementOption.parent_cell_and_facet,
         )
+        # parent_cell_and_facet returns both maps
+        assert parent_cell is not None and parent_facet is not None
         fine.topology.create_entities(1)
         fine.topology.create_entities(tdim - 1)
         fine.topology.create_connectivity(tdim - 1, tdim)
