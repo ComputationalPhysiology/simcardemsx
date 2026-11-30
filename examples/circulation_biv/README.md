@@ -6,7 +6,9 @@ the contraction, and the two ventricles are closed by Regazzoni's 0D circulation
 displacement, so blood goes round the loop and the total volume is conserved.
 
 It is pulse's `demo/time_dependent/monolithic_3d0d_biv.py`, with the prescribed
-tension replaced by simcardemsx's EP-driven activation.
+tension replaced by simcardemsx's EP-driven activation. The user guide explains its
+[composed cell model](https://computationalphysiology.github.io/simcardemsx/models/), its [EP on a mesh of its own](https://computationalphysiology.github.io/simcardemsx/ep/),
+and the [closed loop and the prestressing](https://computationalphysiology.github.io/simcardemsx/mechanics/).
 
 ## Results
 

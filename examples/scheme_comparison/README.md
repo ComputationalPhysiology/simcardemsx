@@ -1,6 +1,7 @@
 # Comparing the coupling schemes
 
-The three coupling schemes of [tutorial 2](https://computationalphysiology.github.io/simcardemsx/coupling-schemes-0d/),
+The three coupling schemes of the [0D coupling tutorial](https://computationalphysiology.github.io/simcardemsx/coupling-schemes-0d/)
+and the [coupling guide](https://computationalphysiology.github.io/simcardemsx/coupling/),
 compared on the same problems at several time steps:
 
 - **monolithic**: the contraction model stepped inside the mechanics Newton iteration;

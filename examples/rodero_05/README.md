@@ -18,6 +18,10 @@ Wang's electromechanics stack, on simcardemsx and pulse. Its default activation 
 Durrer's; `--ep lat-stimulus` reproduces em_tref7's. The module docstring of
 `main.py` lists the known differences from it.
 
+The user guide explains the [activations](https://computationalphysiology.github.io/simcardemsx/ep/) and the [open
+loop](https://computationalphysiology.github.io/simcardemsx/mechanics/), and the [reaction-eikonal
+tutorial](https://computationalphysiology.github.io/simcardemsx/reaction-eikonal-slab/) runs reaction-eikonal EP on a slab.
+
 ## Results
 
 ![The heart through the beat, coloured by the transmembrane potential](media/rodero_heart.gif)

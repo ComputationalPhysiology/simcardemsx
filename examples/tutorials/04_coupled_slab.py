@@ -354,5 +354,5 @@ print(f"λ at the EP nodes after {T_END:g} ms: {lmbda_ep.min():.4f} to {lmbda_ep
 #   state of every component, and `simcardemsx.checkpoint.Checkpointer` writes it to
 #   disk, so a run can continue in a new process.
 # - The [BiV](../applications/circulation-biv.md) and [Rodero](../applications/rodero.md) examples
-#   put the same coupling into a beating biventricular heart, closed by a circulation
-#   model.
+#   put the same coupling into beating biventricular hearts, one closed by a circulation
+#   model and one driven through the phases of the cardiac cycle.
