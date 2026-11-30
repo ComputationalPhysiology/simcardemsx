@@ -18,9 +18,9 @@ The right half is the mechanics mesh, coloured by the size of the displacement f
 unloaded state and turned half a revolution about the vertical axis. A sparse grey outline
 of the rest shape sits behind each half. A frame is drawn every 10 ms.
 
-One 1000 ms beat of the default run (`--ep durrer`, `--ep-refine 2`, `--tref 4`), computed
-locally on commit `fda2682` (a clean tree; `media/provenance.json` records it and the
-drawing's) with `--ep-threads 4`, not by CI. The command was
+One 1000 ms beat of the default run (`--ep durrer`, `--ep-refine 2`, `--tref 3`), computed
+locally on commit `c957cbd` with pulse 0.13.1 (a clean tree; `media/provenance.json`
+records it and the drawing's) with `--ep-threads 4`, not by CI. The command was
 
 ```bash
 cd examples/circulation_biv
@@ -28,26 +28,27 @@ python3 main.py --ep-threads 4 --outdir output/showcase
 python3 post.py --output-dir output/showcase --media --media-dir media
 ```
 
-- It reached `t_end` and Newton converged at every one of the 500 steps (2 to 5
-  iterations, mean 2.3).
+- It reached `t_end` and Newton converged at every one of the 500 steps (2 to 4
+  iterations, mean 2.2).
 - Durrer activation takes 54.8 ms to cover the EP mesh, with a median activation time of
   25.4 ms (`post.py` measures both from the saved `v`).
-- LV: end-diastolic volume 111.5 mL, end-systolic 44.3 mL, a volume range of 67.2 mL
-  (60 % of the end-diastolic volume), peak pressure 108.7 mmHg at 172 ms. The aortic
-  valve is open from 64 to 212 ms and 65.4 mL is ejected. The largest `p_LV - p_AR_SYS`
-  is 5.7 mmHg.
-- RV: 87.0 mL, 36.3 mL, a range of 50.7 mL (58 %), peak 24.6 mmHg at 94 ms. The pulmonary
-  valve is open from 60 to 202 ms and 44.4 mL is ejected. The largest margin is 5.2 mmHg.
-- The total blood volume is conserved to a relative drift of at most 3.6e-12.
-- The mean active tension peaks at 109 kPa and is 0.06 kPa at rest.
+- LV: end-diastolic volume 126.1 mL, end-systolic 57.2 mL, a volume range of 68.8 mL
+  (55 % of the end-diastolic volume), peak pressure 110.2 mmHg at 192 ms. The aortic
+  valve is open from 68 to 224 ms and 66.5 mL is ejected. The largest `p_LV - p_AR_SYS`
+  is 5.2 mmHg.
+- RV: 109.2 mL, 52.3 mL, a range of 57.0 mL (52 %), peak 25.4 mmHg at 104 ms. The pulmonary
+  valve is open from 64 to 210 ms and 51.6 mL is ejected. The largest margin is 5.4 mmHg.
+- The total blood volume is conserved to a relative drift of at most 1.3e-11.
+- The mean active tension peaks at 87 kPa and is 0.05 kPa at rest.
 - EP mesh: 28 629 nodes and 139 904 cells, with a mean edge length of 2.32 mm, against
   the mechanics mesh's 709 nodes. The calibrated conductivities (`summary.json`'s
   `ep_mesh`) give a plane wave 0.601 mm/ms along the fibres and 0.301 across on the
   calibration slab, against targets of 0.6 and 0.3 (the velocities on the BiV itself are
   not measured; see the set-up).
-- The run took 1266 s on one process with four threads in the cell step: 128 s of set-up,
-  282 s in the cell models, 141 s in the monodomain PDE and 548 s in the mechanics
-  (`timings.json`).
+- The run took 1426 s on one process with four threads in the cell step: 44 s of set-up,
+  364 s in the cell models, 174 s in the monodomain PDE and 660 s in the mechanics
+  (`timings.json`). Tests ran beside it for part of the run, so these times are inflated;
+  the earlier showcase, run alone, took 1266 s.
 
 ![Pressure-volume loops, pressures, volumes and tension](media/biv_pv_loops.png)
 
@@ -57,39 +58,31 @@ python3 post.py --output-dir output/showcase --media --media-dir media
 
 ![The unloaded and end-diastolic surfaces](media/biv_unloading.png)
 
-The unloaded volumes are 71.4 mL (LV) and 59.5 mL (RV). The end-diastolic volumes are
-108.9 and 75.0 mL, at the end-diastolic pressures of the circuit, 17.07 and 4.43 mmHg.
-Inflating the unloaded mesh back to those volumes takes 13.89 and 4.08 mmHg, and the
-inflated surface is up to 4.72 mm from the end-diastolic one (`unloading` in
+The unloaded volumes are 79.9 mL (LV) and 78.2 mL (RV). The end-diastolic volumes are
+123.5 and 97.4 mL, at the end-diastolic pressures of the circuit, 17.51 and 4.54 mmHg.
+Inflating the unloaded mesh back to those volumes takes 15.20 and 4.31 mmHg, and the
+inflated surface is up to 0.24 mm from the end-diastolic one (`unloading` in
 `post/summary.json`, and the last figure). The run starts from the inflated state, and
 the figure shows the difference.
 
-Most of that error is not the prestress. It comes from how the cavity volumes are
-measured. After the rotation the base plane lies at x = 26.5 mm, so the LV and RV
-endocardia are open surfaces whose rims lie 26.5 mm from the origin. pulse's cavity
-volume is the divergence-theorem volume about the origin. It is the closed cavity's
-volume, and the cavity load a pure pressure, only when the open rim lies in a plane
-through the origin. Here it does not, so the cavity load is a pressure plus a load on the
-base rim, and the volumes are not the closed cavity volumes. Measured on the cached
-geometry, the closed volumes taken with the base plane shifted to the origin:
+The cavity volumes are pulse's: each endocardium is closed by a flat lid over its opening
+at the base (pulse 0.12 and later), so the volumes do not depend on where the origin is,
+and with the base held in its plane the cavity load is a pure pressure. The prestress
+takes the fibres as the end-diastolic mesh's and pulls them back itself (pulse 0.13.1),
+and the run maps them to the unloaded mesh the same way, before it moves the mesh.
 
-| | LV | RV |
-| --- | --- | --- |
-| End-diastolic volume, origin-based / closed (mL) | 108.9 / 123.5 | 75.0 / 97.4 |
-| Unloaded volume, origin-based / closed (mL) | 71.4 / 80.5 | 59.5 / 78.7 |
-| Inflation's volume change, closed / origin-based | 1.145 | 1.209 |
+What remains of the gap is the P2 displacement on the linear mesh. The prestress solves
+for a P2 displacement, so the unloaded reference it describes has slightly curved edges,
+and moving the linear mesh by it keeps only its values at the vertices. pulse measured
+the effect on this mesh (with `a_f = 0`, against 17.07 mmHg): the LV took 14.78 mmHg and
+the surface was 0.24 mm off; refined once, 16.36 mmHg and 0.07 mm; as a degree-2 mesh, the
+round trip closed (17.068 mmHg). It falls as h². This example keeps the linear mesh: the
+EP mesh is refined from the mechanics mesh, and dolfinx cannot refine a degree-2 one.
 
-Re-inflating the cached prestress with the base plane at the origin brings the
-re-inflation error down from 4.72 to 0.42 mm, and the pressures to 14.43 and 4.20 mmHg
-(13.89 and 4.08 as the run has it), against the end-diastolic 17.07 and 4.43 mmHg.
-
-So the volumes this run reports (and the circuit sees) are 15 to 22 mL below the closed
-cavity volumes at end diastole, and its volume changes are mis-scaled by about 15 to
-20 %. The cavity pressures are the constraint's multipliers, not the wall pressure alone.
-The remaining gap in the LV pressure is a question for pulse's `PrestressProblem`. The
-frame predates the showcase: the example on `main`, and pulse's `monolithic_3d0d_biv.py`
-demo that it follows, have the same one. Moving the mesh so that its base plane passes
-through the origin is a follow-up.
+Until pulse 0.12 the cavity volumes were measured from the origin, which the base plane
+misses by 26.5 mm. The earlier showcase run (commit `fda2682`, pulse 0.11.1) therefore
+reported volumes 15 to 22 mL below these, a cavity load with a spurious part on the base
+rim, and a re-inflation error of 4.72 mm.
 
 ### The choice of `Tref`
 
@@ -159,7 +152,7 @@ nodes.
 the numpy cell step the PDE is about 3 % of EP's time (5 against 167 ms per step in a
 probe), so lumping it would gain little, and it would move the calibrated velocities,
 which are measured under the consistent mass. With the C step on four threads the PDE is
-a larger share: in the showcase run it took 141 s against 282 s in the cell models, about
+a larger share: in the showcase run it took 174 s against 364 s in the cell models, about
 a third of EP's time. `v` undershoots ahead of the wave front, and on a mesh this coarse
 the consistent mass is the likely cause. In this run the lowest `v` over the EP nodes,
 over the first 100 ms, is -118.9 mV at 54 ms at a node that has not yet fired, against a
@@ -169,15 +162,15 @@ below rest.
 **What is checked.** `post.py` draws what crosses (`biv_transfer.png`: `S` on the EP mesh
 beside what the backend received, and the stretch EP holds beside the mechanics'), and
 `log.csv` holds each crossing's volume mean on both meshes. In this run the means of what
-crosses back, `Zs`, `Zw` and λ, agree on the two meshes to 6.9e-14, 6.3e-14 and 8.2e-14 of
+crosses back, `Zs`, `Zw` and λ, agree on the two meshes to 9.6e-14, 9.5e-14 and 1.1e-13 of
 their peak: the average onto the mechanics mesh keeps the integral, and the interpolation
 onto the nested EP mesh is exact. The means of what crosses forward, `S` and `W`, agree to
-0.46 % and 0.42 % of their peak, since the forward transfer samples the field at the
+0.46 % and 0.41 % of their peak, since the forward transfer samples the field at the
 mechanics' quadrature points. The unloading is checked by the re-inflation error above
 (`biv_unloading.png`).
 
 **Known inconsistencies.** EP's fibres are LDRB on the EP mesh. The mechanics' are LDRB on
-the end-diastolic mesh, pushed forward by the unloading displacement, so they differ
+the end-diastolic mesh, pulled back to the unloaded one by the unloading, so they differ
 slightly. The pseudo-ECG is on an arbitrary scale (`beat.ECGRecovery` with `M = sigma /
 chi` gives a potential divided by about `chi * C_m`), and its electrodes are schematic and
 torso-free: they are placed in beat's heart frame, the precordial leads on an arc 10 to
@@ -213,7 +206,10 @@ python3 post.py --output-dir output
 
 The mesh, the circulation's operating point and the prestress are cached in
 `meshes/ukb_mean_ed_clipped/`, and each EP mesh with its calibration in `ep_r<n>/` there.
-Delete that folder after changing the mesh resolution or the heart rate. The EP mesh
+Delete that folder after changing the mesh resolution. The operating point records the
+fingerprint of what it was computed from (`cache/operating_point.json`: the volumes, the
+heart rate, the material, the boundary conditions, how pulse unloads, ...), and a run
+computes it again when they change, a cache from pulse 0.11.1 included. The EP mesh
 records its LDRB angles and layer sizes, and a run refuses a cached one built with other
 ones, or one that is not nested in the unloaded mechanics mesh, naming the folder: delete
 `ep_r<n>/` after changing the LDRB angles, the layer sizes or the unloaded mesh (a new

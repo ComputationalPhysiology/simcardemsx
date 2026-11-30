@@ -568,7 +568,7 @@ def model_settings() -> dict[str, Any]:
             "ode_parameters": {"i_Stim_Period": PERIOD},
             # The unloaded mechanics mesh refined --ep-refine times (ep_mesh.py), with LDRB
             # fibres of its own, one unit vector per cell (the mechanics' are LDRB on the
-            # end-diastolic mesh, pushed forward by the unloading), and ToR-ORd's layers
+            # end-diastolic mesh, pulled back by the unloading), and ToR-ORd's layers
             # (beat.utils.expand_layer_biv's relative thicknesses) as each node's celltype.
             "mesh": {
                 "refine_option": dolfinx.mesh.RefinementOption.parent_cell_and_facet.name,
