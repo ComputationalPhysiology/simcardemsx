@@ -12,11 +12,13 @@ physcardems does to approximate the unloaded heart.
   - every cell's fibre, sheet and normal vectors are unit vectors, since the backend's
     stretch and Holzapfel-Ogden's invariants scale with their lengths (the lesson of
     ruling R25, where interpolated fibres were 0.32 to 0.95 long);
-  - the LV and RV cavity surfaces are closed: pulse's cavity multiplier is the wall
-    pressure only then. A volume computed by the divergence theorem is independent of
-    the origin exactly when the surface is closed, so shifting the mesh must leave it
-    unchanged. The same holds for the 0.9 scaling, which is about the centroid, not
-    the origin.
+  - the LV and RV cavity surfaces are closed: the case has no base condition, so only
+    a closed cavity makes the multiplier a wall pressure (CLAUDE.md §4). A surface is
+    closed exactly when its net (vector) area, the integral of its unit normal, is
+    zero; pulse (>= 0.12) takes a surface with a net area for a cavity open at a lid
+    of that area and closes it with one. An origin shift no longer tells the two apart,
+    since pulse's volume of an open cavity is now independent of the origin too, so the
+    test compares net areas, with the open epicardium as the control.
 
 ``case.py`` is imported by path, from ``examples/``: the examples are not
 part of the installed package.
@@ -45,8 +47,9 @@ LV_MYOCARDIUM_CELLS = 13775
 RV_MYOCARDIUM_CELLS = 9252
 NUM_CELLS = 24811
 
-#: A shift of the whole mesh, in metres: of the order of the heart's own size.
-SHIFT = np.array([0.01, -0.02, 0.03])
+#: The largest net area of a closed surface, as a fraction of its area: pulse's
+#: ``CLOSED_CAVITY_TOLERANCE``, below which it finds no opening.
+CLOSED_TOLERANCE = 1e-10
 
 
 @pytest.fixture(scope="module")
@@ -78,7 +81,9 @@ def test_load_case_reports_missing_files(case_module, tmp_path):
     reason="needs physcardems' rodero_05 case in third-party/physcardems",
 )
 def test_load_case_matches_physcardems_geometry(case_module):
+    import dolfinx
     import pulse
+    import ufl
 
     import cardiac_geometries.geometry
 
@@ -99,14 +104,17 @@ def test_load_case_matches_physcardems_geometry(case_module):
     for c in ("LV", "RV"):
         assert volume[c] == pytest.approx(REFERENCE_SCALE**3 * imaged.volume(c), rel=1e-10)
 
-    x = mesh.geometry.x
-    x[:] += SHIFT
-    try:
-        shifted = {c: geometry.volume(c) for c in ("LV", "RV")}
-    finally:
-        x[:] -= SHIFT
+    def net_area_fraction(marker: str) -> float:
+        ds = geometry.ds(geometry.markers[marker][0])
+        N = ufl.FacetNormal(mesh)
+        area = dolfinx.fem.assemble_scalar(dolfinx.fem.form(1.0 * ds))
+        net = [dolfinx.fem.assemble_scalar(dolfinx.fem.form(N[i] * ds)) for i in range(3)]
+        return float(np.linalg.norm(net) / area)
+
     for c in ("LV", "RV"):
-        assert shifted[c] == pytest.approx(volume[c], rel=1e-10)
+        assert net_area_fraction(c) < CLOSED_TOLERANCE
+    # The control: the epicardium is open at the base.
+    assert net_area_fraction("EPI") > 1e-2
 
     for name in ("f0", "s0", "n0"):
         field = getattr(case, name)

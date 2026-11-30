@@ -132,6 +132,7 @@ elife
 Elsevier
 emcoupling
 endo
+endocardia
 eP
 errstate
 Esac
@@ -634,3 +635,18 @@ capsys
 durrer
 meshtags
 paraseptal
+Fitz
+Nagumo
+nbeats
+geodir
+endloop
+endfacet
+endsolid
+unrotated
+clims
+imread
+vtkmodules
+colours
+numba
+numpy
+precordial

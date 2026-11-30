@@ -36,6 +36,16 @@ coupled with the stabilized scheme of the same paper instead.
 - Rollback of a failed time step, and checkpoints that a run continues from in a new
   process (bit for bit under pulse's default direct solver).
 
+## Gallery
+
+Each image links to the page of the application that made it.
+
+[![The Niederer slab: ToR-ORd + Land with the three splits](examples/slab/media/splits.gif)](https://computationalphysiology.github.io/simcardemsx/slab/)
+
+[![A Rodero BiV through the cardiac cycle](examples/rodero_05/media/rodero_heart.gif)](https://computationalphysiology.github.io/simcardemsx/rodero/)
+
+[![A BiV beating in a closed-loop circulation](examples/circulation_biv/media/biv_clip.gif)](https://computationalphysiology.github.io/simcardemsx/circulation-biv/)
+
 ## Installation
 
 simcardemsx needs [DOLFINx](https://github.com/FEniCS/dolfinx), which is not

@@ -73,16 +73,12 @@ HERE = Path(__file__).resolve().parent
 # scheme_comparison and demo_io sit next to this example, not in the installed package.
 sys.path.insert(0, str(HERE.parent))
 import demo_io  # noqa: E402
-import odefiles.composed as composition  # noqa: E402
 from odefiles.composed import (  # noqa: E402
-    INITIAL_STATES,
-    LAND_CALIBRATION,
-    ODEFILES,
-    ODEZOO_VERSIONS,
     SPLITS,
+    cell_model_settings,
+    composed_odefile,
     initial_states,
     place,
-    torord_land,
 )
 from scheme_comparison.record import Recorder  # noqa: E402
 
@@ -170,23 +166,6 @@ def material_parameters() -> dict[str, Any]:
     transversely isotropic defaults, as ``pulse.Variable``s."""
     parameters: dict[str, Any] = dict(pulse.HolzapfelOgden.transversely_isotropic_parameters())
     return parameters
-
-
-def cell_model_settings(split: str | None) -> dict[str, Any]:
-    """The cell model: ToR-ORd + Land composed from odezoo as ``split`` (the versions,
-    the glue file's sha256, Land's calibration and the initial states, all of which the
-    run applies), or, for ``None``, a hand-made ``--odefile``, which the ``.ode`` hash in
-    :func:`settings` identifies."""
-    if split is None:
-        return {"source": "file"}
-    return {
-        "source": "composed",
-        "split": split,
-        "odezoo": dict(ODEZOO_VERSIONS),
-        "glue_sha256": hashlib.sha256((ODEFILES / "torord_land.glue.ode").read_bytes()).hexdigest(),
-        "land_calibration": dict(LAND_CALIBRATION),
-        "initial_states": dict(INITIAL_STATES),
-    }
 
 
 def model_settings(split: str | None = None) -> dict[str, Any]:
@@ -433,15 +412,7 @@ def model_odefile(args: argparse.Namespace) -> Path:
     """
     if args.odefile is not None:
         return Path(args.odefile)
-    if composition.odezoo is None:
-        raise SystemExit(
-            f"The composed {args.split} split needs odezoo, which is not installed: "
-            "pip install odezoo (or the demo extra), or run a hand-made --odefile",
-        )
-    try:
-        return torord_land(args.split)
-    except RuntimeError as error:
-        raise SystemExit(f"Cannot compose the {args.split} split: {error}") from error
+    return composed_odefile(args.split)
 
 
 def settings(args: argparse.Namespace) -> dict[str, Any]:

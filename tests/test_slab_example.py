@@ -116,6 +116,16 @@ def _post() -> ModuleType:
     return _import("post")
 
 
+def _composed() -> ModuleType:
+    """``odefiles.composed``, the module the slab's ``main`` imports its cell model from,
+    imported as it imports it."""
+    sys.path.insert(0, str(EXAMPLES))
+    try:
+        return importlib.import_module("odefiles.composed")
+    finally:
+        sys.path.remove(str(EXAMPLES))
+
+
 def _files(folder: Path) -> dict[str, bytes]:
     """Every file under ``folder``, by its path relative to it, with its bytes."""
     return {
@@ -601,7 +611,7 @@ def test_composed_physics_holds_the_calibration_and_differs_from_the_hand_made_f
     hand_made = slab.physics(slab.parse_args(["--odefile", str(_odefile())]))
     model = composed["cell_model"]
     assert model["source"] == "composed" and model["split"] == "zeta"
-    assert model["land_calibration"] == slab.LAND_CALIBRATION
+    assert model["land_calibration"] == _composed().LAND_CALIBRATION
     assert model["initial_states"] == {"B": 1.0}
     assert hand_made["cell_model"] == {"source": "file"}
     assert physics_hash(composed) != physics_hash(hand_made)
@@ -625,7 +635,7 @@ def test_composed_split_without_odezoo_exits_with_the_reason(monkeypatch):
     with the reason before anything is built, as ``prepare_run``'s refusals do."""
     slab = _import("main")
     args = slab.parse_args(["--split", "cai"])
-    monkeypatch.setattr(slab.composition, "odezoo", None)
+    monkeypatch.setattr(_composed(), "odezoo", None)
     with pytest.raises(SystemExit, match="pip install odezoo"):
         slab.physics(args)
     monkeypatch.undo()
@@ -633,7 +643,7 @@ def test_composed_split_without_odezoo_exits_with_the_reason(monkeypatch):
     def offline(split):
         raise RuntimeError("odezoo could not fetch the model torord_dyn_cl: no network")
 
-    monkeypatch.setattr(slab, "torord_land", offline)
+    monkeypatch.setattr(_composed(), "torord_land", offline)
     with pytest.raises(SystemExit, match="Cannot compose the cai split: .*no network"):
         slab.physics(args)
 

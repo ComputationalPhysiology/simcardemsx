@@ -113,6 +113,30 @@ def test_all_schemes_agree_where_the_naive_one_is_stable(stable):
         )
 
 
+def test_a_blown_up_run_ends_where_its_strain_stops_being_finite(monkeypatch):
+    """The naive scheme leaves the strain domain at the finest dt (module docstring).
+    From there its strain and tension are NaN, and the contraction model is never
+    stepped with a non-finite length, which crossbridge 0.7 refuses."""
+    real = zero_d.crossbridge.get_model
+
+    def finite_inputs_only(name):
+        class Checked(real(name)):  # type: ignore[misc, valid-type]
+            def advance_step(self, dt, Ca_val, SL_vals, dSL_vals=None):
+                assert np.isfinite(SL_vals).all() and np.isfinite(dSL_vals).all()
+                return super().advance_step(dt, Ca_val, SL_vals, dSL_vals=dSL_vals)
+
+        return Checked
+
+    monkeypatch.setattr(zero_d.crossbridge, "get_model", finite_inputs_only)
+    with np.errstate(invalid="ignore"):
+        result = zero_d.solve(scheme="segregated", tissue=UNSTABLE, dt=5e-4, T=T_END)
+
+    blown = np.flatnonzero(~np.isfinite(result.strain))
+    assert blown.size > 0, "the naive scheme no longer blows up in this regime"
+    assert np.isnan(result.strain[blown[0] :]).all()
+    assert np.isnan(result.Ta[blown[0] + 1 :]).all()
+
+
 def test_naive_scheme_does_not_converge():
     """The sharp claim: refining dt does not fix the naive scheme.
 

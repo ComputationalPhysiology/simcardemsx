@@ -216,8 +216,11 @@ def _ep_solver(
     ep_module: ModuleType,
     mesh: dolfinx.mesh.Mesh,
     ode_element: tuple[str, int] = ("P", 1),
+    fun: Callable[..., Any] | None = None,
 ) -> beat.SplittingSolver:
     """beat's monodomain splitting solver for a generated EP module, on ``mesh``.
+
+    ``fun`` is the cell step, by default the module's own numpy ``EP_SCHEME`` step.
 
     Strang splitting. The module's default parameters are used, so ToR-ORd's own
     cellular stimulus fires at t = 0 at every point. Parameters and states are per
@@ -237,7 +240,7 @@ def _ep_solver(
         v_pde=pde.state,
         init_states=states,
         parameters=parameters,
-        fun=getattr(ep_module, EP_SCHEME),
+        fun=fun if fun is not None else getattr(ep_module, EP_SCHEME),
         num_states=states.shape[0],
         v_index=ep_module.state_index("v"),
         missing_variables=np.zeros((len(missing), num_points)) if missing else None,
