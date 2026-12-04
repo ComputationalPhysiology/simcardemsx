@@ -688,7 +688,8 @@ def physics(args: argparse.Namespace) -> dict[str, Any]:
 
 def generate_mesh(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, Any]) -> None:
     """The demo's mesh: the atlas mean shape at end diastole, clipped at the valve plane
-    so the mesh has a single ``BASE``, with LDRB fibres on ``Quadrature_6``."""
+    so the mesh has a single ``BASE``, with LDRB fibres on ``Quadrature_6``, saved as
+    ``geodir/geometry.h5`` over the atlas mesh the generator writes there."""
     import ldrb  # type: ignore[import-untyped,import-not-found]
 
     geometry = run_settings["geometry"]
@@ -712,10 +713,8 @@ def generate_mesh(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
         **geometry["fibres"]["ldrb_angles"],
         fiber_space=geometry["fibres"]["space"],
     )
-    if (geodir / "geometry.bp").exists():
-        shutil.rmtree(geodir / "geometry.bp")
     cardiac_geometries.geometry.save_geometry(
-        path=geodir / "geometry.bp",
+        path=geodir / "geometry.h5",
         mesh=geo.mesh,
         ffun=geo.ffun,
         markers=geo.markers,
@@ -723,7 +722,14 @@ def generate_mesh(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
         f0=system.f0,
         s0=system.s0,
         n0=system.n0,
+        unit=geo.unit,
     )
+
+
+def cached_mesh(geodir: Path) -> Path | None:
+    """The mesh cache's geometry file: ``geometry.h5``, or the ``geometry.bp`` of a cache
+    written before cardiac-geometriesx 0.24, or None."""
+    return cardiac_geometries.geometry.find_geometry_file(geodir)
 
 
 def base_normal(geometry: pulse.HeartGeometry) -> np.ndarray:
@@ -744,9 +750,15 @@ def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
     """The cached mesh, rotated so the base normal is ``run_settings``' (x), in metres,
     with the mechanics' quadrature degree.
 
-    Rotated after loading, as in the demo: the folder also holds the unrotated
-    ``.msh``, which is what ``from_folder`` gives back, and the sliding-base condition
+    Rotated after loading, as in the demo, as well as in :func:`generate_mesh`: the
+    orientation is then a property of the mesh solved on, and the sliding-base condition
     constrains ``u_x`` only.
+
+    Read from :func:`cached_mesh` (``FileNotFoundError`` without one). Raises ``ValueError``
+    if its fibres are not on the run's fibre space: such a file is not the mesh
+    :func:`generate_mesh` writes, but, for one, the atlas mesh with cardiac-geometriesx's own
+    fibres that the generator writes as ``geometry.h5``, which an earlier version of this
+    example left beside its own ``geometry.bp`` under cardiac-geometriesx 0.24.
 
     As in the demo, the base plane is then at x = 26.5 mm, not through the origin. That
     does not matter to pulse's cavity volume, which closes each endocardium with a flat
@@ -754,7 +766,20 @@ def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
     which the sliding base keeps a pure pressure on the endocardium.
     """
     target = run_settings["geometry"]["base_normal"]
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geodir)
+    path = cached_mesh(geodir)
+    if path is None:
+        raise FileNotFoundError(f"{geodir} holds no geometry.h5 or geometry.bp")
+    geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=path)
+    space = run_settings["geometry"]["fibres"]["space"]
+    expected = cardiac_geometries.utils.space_from_string(space, geo.mesh, dim=3)
+    if geo.f0 is None or not np.array_equal(
+        cardiac_geometries.utils.element2array(geo.f0.ufl_element()),
+        cardiac_geometries.utils.element2array(expected.ufl_element()),
+    ):
+        raise ValueError(
+            f"{path} holds no fibres on {space}, so it is not the mesh generate_mesh writes: "
+            f"delete {geodir} to generate it again",
+        )
     geo = geo.rotate(target_normal=target, base_marker="BASE")
     geo.mesh.geometry.x[:] *= 1e-3  # mm -> m: the chamber coupling assumes metres
     geometry = pulse.HeartGeometry.from_cardiac_geometries(
@@ -1626,7 +1651,7 @@ def main(argv: list[str] | None = None):
     # ---------------------------------------------------------
     # 2. Geometry and the operating point
     # ---------------------------------------------------------
-    if not (GEODIR / "geometry.bp").exists():
+    if cached_mesh(GEODIR) is None:
         generate_mesh(GEODIR, comm, run_settings)
     comm.barrier()
     geo, geometry = load_geometry(GEODIR, comm, run_settings)

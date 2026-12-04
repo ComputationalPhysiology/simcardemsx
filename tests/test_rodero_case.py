@@ -95,9 +95,9 @@ def test_load_case_matches_physcardems_geometry(case_module):
 
     # The imaged geometry, read independently of load_case.
     imaged = pulse.HeartGeometry.from_cardiac_geometries(
-        cardiac_geometries.geometry.Geometry.from_folder(
+        cardiac_geometries.geometry.Geometry.from_file(
             comm=MPI.COMM_WORLD,
-            folder=PHYSCARDEMS_CASE / "rodero_05_dolfinx_v2",
+            path=PHYSCARDEMS_CASE / "rodero_05_dolfinx_v2" / "geometry.bp",
         ),
     )
     volume = {c: geometry.volume(c) for c in ("LV", "RV")}

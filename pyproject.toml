@@ -71,7 +71,7 @@ Issues = "https://github.com/ComputationalPhysiology/simcardemsx/issues"
 test = [
     "pytest",
     "pytest-cov",
-    "cardiac-geometriesx",
+    "cardiac-geometriesx>=0.24.0",
     # Regazzoni's closed-loop circuit (its .ode file), for the circulation gates
     "circulation>=0.4.0",
     # The 0D reference of tests/test_zero_mech_reference.py: 0.3.0 is the first with
@@ -93,7 +93,7 @@ dev = [
 ]
 demo = [
     "matplotlib",
-    "cardiac-geometriesx",
+    "cardiac-geometriesx>=0.24.0",
     "fenicsx-ldrb",
     "ukb-atlas",
     "circulation>=0.4.0",

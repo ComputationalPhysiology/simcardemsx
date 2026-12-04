@@ -20,13 +20,13 @@ finally:
 
 GEODIR = biv.GEODIR
 pytestmark = pytest.mark.skipif(
-    not (GEODIR / "geometry.bp").exists() or not (GEODIR / "PV_ED.stl").exists(),
+    biv.cached_mesh(GEODIR) is None or not (GEODIR / "PV_ED.stl").exists(),
     reason="needs the BiV mesh cache",
 )
 
 
 def test_pv_point_is_in_the_run_frame():
-    """The cached mesh is already in the run's frame (``Geometry.from_folder`` gives it
+    """The cached mesh is already in the run's frame (``load_geometry`` reads it
     rotated: "Geometry already aligned"), and the STLs are the atlas's, in mm. R maps
     them onto it: the ventricular surfaces, rotated by R and scaled to metres, lie close
     to the run's mesh (the median distance to its nearest node is within its 10 mm
