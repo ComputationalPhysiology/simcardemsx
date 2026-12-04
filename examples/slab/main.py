@@ -461,7 +461,9 @@ def build_geometry(run_settings: Mapping[str, Any]) -> cardiac_geometries.geomet
     (generated there first if it is missing), with the stimulus region as its cell tags
     (``cfun``) and the mechanics quadrature degree.
 
-    Raises ``ValueError`` if the mesh found there is of another slab.
+    The mesh is read from the directory's ``geometry.h5`` or, in a cache written before
+    cardiac-geometriesx 0.24, its ``geometry.bp``. Raises ``ValueError`` if the mesh found
+    there is of another slab, or if there is no such file.
     """
     comm = MPI.COMM_WORLD
     slab = {key: run_settings["geometry"][key] for key in SLAB}
@@ -491,7 +493,13 @@ def build_geometry(run_settings: Mapping[str, Any]) -> cardiac_geometries.geomet
             "directory to generate it again",
         )
 
-    geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=directory / "geometry.bp")
+    path = cardiac_geometries.geometry.find_geometry_file(directory)
+    if path is None:
+        raise ValueError(
+            f"{directory} holds no geometry.h5 or geometry.bp: delete the directory to "
+            "generate the mesh again",
+        )
+    geo = cardiac_geometries.geometry.Geometry.from_file(comm=comm, path=path)
     stimulus = run_settings["ep"]["stimulus"]
     stimx, stimy, stimz = stimulus["box_mm"]
     geo.cfun = create_stim_tags(

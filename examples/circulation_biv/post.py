@@ -318,11 +318,11 @@ def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, 
     """
     from circulation_biv import main as biv
 
-    if not (biv.GEODIR / "geometry.bp").exists():
+    if biv.cached_mesh(biv.GEODIR) is None:
         raise FileNotFoundError(
-            f"The BiV mesh cache {biv.GEODIR} holds no geometry.bp. post.py does not "
-            "generate it: run main.py once (generating the mesh needs ukb-atlas and "
-            "fenicsx-ldrb).",
+            f"The BiV mesh cache {biv.GEODIR} holds no geometry.h5 or geometry.bp. post.py "
+            "does not generate it: run main.py once (generating the mesh needs ukb-atlas "
+            "and fenicsx-ldrb).",
         )
     comm = MPI.COMM_WORLD
     _, geometry = biv.load_geometry(biv.GEODIR, comm, settings)

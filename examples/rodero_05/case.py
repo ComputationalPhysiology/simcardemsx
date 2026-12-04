@@ -438,7 +438,10 @@ def load_case(
     geometry_dir = case_dir / GEOMETRY_DIR
     state_dir = _steady_state_dir(case_dir)
 
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=geometry_dir)
+    geo = cardiac_geometries.geometry.Geometry.from_file(
+        comm=comm,
+        path=geometry_dir / "geometry.bp",
+    )
     for name, tag in TAGS.items():
         if int(geo.markers[name][0]) != tag:
             raise ValueError(f"{name}: expected facet tag {tag}, the case has {geo.markers[name]}")

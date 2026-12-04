@@ -576,7 +576,10 @@ def test_durrer_activation_times_on_a_biv(tmp_path):
     comm = MPI.COMM_WORLD
     folder = comm.bcast(str(tmp_path) if comm.rank == 0 else None, root=0)
     cardiac_geometries.mesh.biv_ellipsoid(comm=comm, outdir=folder, char_length=0.5)
-    geo = cardiac_geometries.geometry.Geometry.from_folder(comm=comm, folder=folder)
+    geo = cardiac_geometries.geometry.Geometry.from_file(
+        comm=comm,
+        path=Path(folder) / "geometry.h5",
+    )
     mesh = geo.mesh
     mesh.geometry.x[:] *= 1e-2  # cm -> m
     cells = mesh.topology.index_map(3).size_local + mesh.topology.index_map(3).num_ghosts
