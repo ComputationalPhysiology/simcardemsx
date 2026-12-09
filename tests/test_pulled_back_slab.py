@@ -20,7 +20,12 @@ import pytest
 from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.ode_model import EP_SCHEME
 
-pytestmark = pytest.mark.slow
+pytestmark = [
+    pytest.mark.slow,
+    # Run A and Run B build their meshes by separate calls (and the nested case refines
+    # twice), which number cells and vertices alike only in serial.
+    pytest.mark.skipif(MPI.COMM_WORLD.size > 1, reason="serial only"),
+]
 
 UREG = beat.units.ureg
 DT = 0.05
@@ -43,8 +48,8 @@ SOLVERS = {"lu": (True, 1e-9), "cg_amg": (False, 1e-3)}
 def _box():
     return dolfinx.mesh.create_box(
         MPI.COMM_WORLD,
-        [np.array([0.0, 0.0, 0.0]), np.array([2.0, 1.0, 1.0])],
-        [12, 3, 3],
+        [np.array([0.0, 0.0, 0.0]), np.array([2.0, 1.0, 0.5])],
+        [20, 10, 5],
         dolfinx.mesh.CellType.tetrahedron,
     )
 
@@ -80,7 +85,8 @@ def _meshtags(mesh, cells):
 def _build(mesh, cells, conductivity, chi, amplitude, direct, modules):
     """EP alone on ``mesh``: the conductivity object (or None), the solver, the PDE."""
     ep, mech = modules.ep, modules.mechanics
-    f0 = dolfinx.fem.Constant(mesh, np.array([1.0, 0.0, 0.0]))
+    a = np.pi / 6  # a fibre off the axes, so a diagonal F still mixes M's off-diagonals
+    f0 = dolfinx.fem.Constant(mesh, np.array([np.cos(a), np.sin(a), 0.0]))
     M = beat.conductivities.define_conductivity_tensor(
         chi=chi * UREG("mm**-1"),
         f0=f0,
@@ -141,6 +147,9 @@ def _build(mesh, cells, conductivity, chi, amplitude, direct, modules):
         missing_variables=miss if missing else None,
         num_missing_variables=len(missing),
     )
+    if direct:
+        ksp = pde._solver.solver
+        assert (ksp.getType(), ksp.getPC().getType()) == ("preonly", "lu")
     solver = beat.SplittingSolver(pde=pde, ode=ode, splitting="strang")
     return pc, solver, pde, clock
 
@@ -207,6 +216,8 @@ def test_pre_stretched_slab(split_modules, name, solver):
 
 
 def test_nested_ep_mesh(split_modules):
+    # Run A's and Run B's refined boxes come from two calls of refine, which number
+    # their vertices alike in serial (the module is skipped under MPI).
     diff = _gate(F_SHEAR, True, split_modules["zetasplit"], nested=True)
     assert diff < 1e-9
 
