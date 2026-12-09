@@ -53,7 +53,7 @@ pytestmark = pytest.mark.slow
 def _circulation(modules, lv_ellipsoid, *, scheme: str, fail_at: int | None = None):
     """``(controller, problem)``: the closed loop under :class:`CirculationClock`,
     wrapped in :class:`_FailOnce` when ``fail_at`` is given."""
-    ep_solver, problem, backend = _ellipsoid_ep_mechanics(
+    ep_solver, problem, backend, conductivity = _ellipsoid_ep_mechanics(
         modules.ep,
         modules.mechanics,
         lv_ellipsoid,
@@ -73,6 +73,7 @@ def _circulation(modules, lv_ellipsoid, *, scheme: str, fail_at: int | None = No
         modules,
         ELLIPSOID_DT_MS,
         DT_EP,
+        conductivity=conductivity,
     )
     return controller, problem
 
@@ -85,7 +86,7 @@ def _cycle_params() -> CycleParams:
 def _cycle(modules, lv_ellipsoid, *, initialize: bool):
     """``(controller, cycle)``. ``Cycle`` is passed unwrapped, so that ``components()``
     finds the cycle state. A restored run leaves ``initialize`` to the restore."""
-    ep_solver, problem, backend = _ellipsoid_ep_mechanics(
+    ep_solver, problem, backend, conductivity = _ellipsoid_ep_mechanics(
         modules.ep,
         modules.mechanics,
         lv_ellipsoid,
@@ -102,6 +103,7 @@ def _cycle(modules, lv_ellipsoid, *, initialize: bool):
         modules,
         ELLIPSOID_DT_MS,
         DT_EP,
+        conductivity=conductivity,
     )
     return controller, cycle
 

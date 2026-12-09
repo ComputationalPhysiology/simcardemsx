@@ -660,7 +660,7 @@ def test_controller_refuses_mismatched_crossbridge_quadrature(
     other than the form's would silently change the quadrature of the whole momentum
     integral."""
     modules = split_modules["caisplit"]
-    ep_solver = make_ep_solver(modules.ep, _unit_cube(1))
+    ep_solver, conductivity = make_ep_solver(modules.ep, _unit_cube(1))
     problem, backend = make_mechanics(
         modules.mechanics,
         _unit_cube(1),
@@ -670,7 +670,15 @@ def test_controller_refuses_mismatched_crossbridge_quadrature(
     )
     assert backend.quadrature_degree == 3
     with pytest.raises(ValueError, match="degree 3.*degree 2"):
-        SimulationController(problem, ep_solver, backend, modules, 1.0, 0.1)
+        SimulationController(
+            problem,
+            ep_solver,
+            backend,
+            modules,
+            1.0,
+            0.1,
+            conductivity=conductivity,
+        )
 
 
 @dataclass
@@ -712,7 +720,7 @@ def test_failed_step_accepts_nothing(split_modules, make_ep_solver, make_mechani
     (``tests/test_rollback.py``, gate R2) must discard the trial and leave EP as it was.
     """
     modules = split_modules["caisplit"]
-    ep_solver = make_ep_solver(modules.ep, _unit_cube(3))
+    ep_solver, conductivity = make_ep_solver(modules.ep, _unit_cube(3))
     problem, backend = make_mechanics(
         modules.mechanics,
         _unit_cube(1),
@@ -721,7 +729,15 @@ def test_failed_step_accepts_nothing(split_modules, make_ep_solver, make_mechani
     )
     assert isinstance(backend, CrossbridgeSegregated)
     driver = _FailingSolve(problem)
-    controller = SimulationController(driver, ep_solver, backend, modules, 1.0, 0.05)
+    controller = SimulationController(
+        driver,
+        ep_solver,
+        backend,
+        modules,
+        1.0,
+        0.05,
+        conductivity=conductivity,
+    )
     ode = ep_solver.ode
     assert isinstance(ode, beat.odesolver.DolfinODESolver)
     assert ode.missing_variables is not None
