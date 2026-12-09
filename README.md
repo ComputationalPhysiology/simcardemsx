@@ -133,18 +133,30 @@ backend = GeneratedActivation(modules.mechanics, mesh, f0, quadrature_degree=4)
 model = pulse.CardiacModel(material=material, active=backend, compressibility=compressibility)
 ```
 
-and `SimulationController` steps EP and mechanics together:
+EP runs on the reference configuration, so its PDE takes the conductivity pulled back
+by the mechanics' displacement, `J F⁻¹ M F⁻ᵀ`:
+
+```python
+from simcardemsx.conductivity import PulledBackConductivity
+
+conductivity = PulledBackConductivity(ep_mesh, M)  # M: beat's conductivity tensor
+pde = beat.MonodomainModel(time=time, mesh=ep_mesh, M=conductivity.M, I_s=I_s, C_m=C_m)
+```
+
+and `SimulationController` steps EP and mechanics together, updating the conductivity
+from each new displacement:
 
 ```python
 from simcardemsx.controller import SimulationController
 
 controller = SimulationController(
     mechanics=problem,  # a pulse.StaticProblem or DynamicProblem using `model`
-    ep_solver=ep_solver,  # a beat.SplittingSolver
+    ep_solver=ep_solver,  # a beat.SplittingSolver around `pde`
     backend=backend,
     ode_modules=modules,
     dt_mech=1.0,  # ms
     dt_ep=0.05,  # ms
+    conductivity=conductivity,
 )
 while controller.t < 200.0:
     controller.step()
