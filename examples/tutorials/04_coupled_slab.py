@@ -119,9 +119,17 @@ I_s = beat.stimulation.define_stimulus(
     start=0.0,
     duration=2.0,
 )
+
+# %% [markdown]
 # EP runs on the reference slab while the tissue deforms, so the conductivity it sees is
-# pulled back by the mechanics' displacement, $J F^{-1} M F^{-T}$; the controller updates
-# it after every mechanics step.
+# pulled back by the mechanics' displacement $\mathbf{d}$,
+# $J\,\mathbf{F}^{-1}\mathbf{M}\,\mathbf{F}^{-T}$ with $\mathbf{F} = \mathbf{I} + \nabla\mathbf{d}$
+# and $J = \det\mathbf{F}$ (Regazzoni et al., Part I, Eq. 3). $\mathbf{M}$ stays on the
+# reference fibres. `PulledBackConductivity` holds that tensor as a UFL expression of a P1
+# displacement on the EP mesh, and the controller updates the PDE's matrix after every
+# mechanics step.
+
+# %%
 conductivity = PulledBackConductivity(mesh, M)
 pde = beat.MonodomainModel(
     time=time_ep,

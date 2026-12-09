@@ -267,6 +267,12 @@ def slab(dx):
 # the stimulus is the benchmark's, 50 000 µA/cm³ for 2 ms in the tagged cells. For R-E,
 # beat's `FootCurrentODESolver` wraps the ODE solver and adds the foot current at each
 # node's $t_a$, and the PDE is kept without a stimulus (R-E+) or dropped (R-E−).
+#
+# Coupled to mechanics, the PDE sees the conductivity pulled back by the displacement
+# $\mathbf{d}$, $J\,\mathbf{F}^{-1}\mathbf{M}\,\mathbf{F}^{-T}$ with
+# $\mathbf{F} = \mathbf{I} + \nabla\mathbf{d}$ and $J = \det\mathbf{F}$, which
+# `PulledBackConductivity` holds and the controller updates every step. R-E− has no PDE,
+# hence no conductivity.
 
 
 # %%
@@ -287,8 +293,7 @@ def ep_solver(mode, geo, tags, t_a=None, solver_type="direct"):
             start=0.0,
             duration=2.0,
         )
-    # Coupled to mechanics, EP sees the conductivity pulled back by the displacement; the
-    # controller updates it every step. R-E− has no PDE, hence no conductivity.
+    # Pulled-back conductivity (see the cell above); R-E− has no PDE, hence none.
     conductivity = PulledBackConductivity(
         mesh,
         beat.conductivities.define_conductivity_tensor(f0=geo.f0, **conductivities),

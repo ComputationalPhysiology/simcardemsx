@@ -72,7 +72,12 @@ sequenceDiagram
     C->>B: post_solve()
     C->>T: backward()
     T->>EP: outputs, λ
+    C->>EP: conductivity follows u
 ```
+
+After the backward transfer, `PulledBackConductivity.update()` moves the new displacement
+onto the EP mesh and has the PDE reassemble its conductivity, so the next step's diffusion
+follows the deformation ([The conductivity follows the deformation](ep.md)).
 
 Nothing in the backend is accepted before `post_solve`. If anything before the
 mechanics callback raises, or the solve does not converge, the controller restores the
@@ -87,7 +92,8 @@ When the controller is built it checks that:
 - a `DynamicProblem`'s own time step equals $\Delta t_{mech}$;
 - the backend's quadrature degree is the mechanics form's;
 - the EP solver's ODE solver is a `beat.odesolver.DolfinODESolver`, or beat's
-  reaction-eikonal `FootCurrentODESolver` around one.
+  reaction-eikonal `FootCurrentODESolver` around one;
+- a conductivity is given exactly when the EP solver has a PDE, and it is on the PDE's mesh.
 
 ## Units
 

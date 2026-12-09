@@ -20,6 +20,43 @@ The ODE step's space must be P1 or DG0. What crosses back from the mechanics is 
 onto one of these two ([How simcardemsx works](overview.md)), and is written in place into
 beat's `missing_variables` and `parameters`.
 
+### The conductivity follows the deformation
+
+EP runs on a fixed mesh, the reference configuration, while the tissue deforms. The PDE
+therefore takes the conductivity pulled back to the reference configuration,
+
+$$
+\mathbf{M}_{\text{ref}} = J\,\mathbf{F}^{-1}\,\mathbf{M}\,\mathbf{F}^{-T},
+\qquad \mathbf{F} = \mathbf{I} + \nabla\mathbf{d}, \qquad J = \det\mathbf{F},
+$$
+
+where $\mathbf{d}$ is the mechanics' displacement and $\mathbf{M}$ is beat's tensor on the
+*reference* fibres. The fibres are not pushed forward, and $J$ multiplies the diffusion
+term only. This is Regazzoni et al., *A cardiac electromechanical model coupled with a
+lumped-parameter model for closed-loop blood circulation*, Part I
+([arXiv 2011.15040](https://arxiv.org/abs/2011.15040)), Sec. 2.1 and Eq. 3, with the
+displacement interpolated onto the EP mesh once per time step as in Part II
+([arXiv 2011.15051](https://arxiv.org/abs/2011.15051), Eq. 2 and Sec. 3.1).
+
+`simcardemsx.conductivity.PulledBackConductivity(ep_mesh, M)` holds the tensor as a UFL
+expression of a displacement `Function` on the EP mesh, and its `M` goes to
+`beat.MonodomainModel`. Pass the object to `SimulationController(..., conductivity=...)`.
+The controller calls `update()` after each mechanics step, once the new displacement is
+known. `update()` interpolates it onto the EP mesh (which need not match the mechanics
+mesh) and has beat reassemble the PDE matrix (`update_matrix()`, beat 0.17.1). It is
+required when the EP solver has a PDE and refused when it has none (R-E−). Code that
+changes the displacement outside `step()` calls `controller.conductivity.update()` itself.
+
+The displacement is vector P1 on the EP mesh, whatever the degree of the mechanics. UFL's
+estimated quadrature degree of the pulled-back form is 13 with DG0 fibres and 15 with DG1
+when the displacement is P2, against 0 and 2 for the reference form, because the inverse of
+$\mathbf{F}$ divides by its determinant. With P1 the gradient, and so $\mathbf{F}$, is
+constant in each cell.
+
+A slab run with the conductivity pulled back by a prescribed stretch activates at the same
+times, to 1e-14 ms with a direct solver, as the same equation on the stretched mesh with
+the reference conductivity. With the reference conductivity instead, a sheared slab misses by 0.39 ms.
+
 ### The compiled cell step
 
 On a large EP mesh the cell step takes most of EP's time.

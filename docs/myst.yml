@@ -62,6 +62,7 @@ project:
                 - file: api/simcardemsx.backends.segregated.md
                 - file: api/simcardemsx.backends.zeta_split.md
             - file: api/simcardemsx.checkpoint.md
+            - file: api/simcardemsx.conductivity.md
             - file: api/simcardemsx.config.md
             - file: api/simcardemsx.controller.md
             - file: api/simcardemsx.datacollector.md
