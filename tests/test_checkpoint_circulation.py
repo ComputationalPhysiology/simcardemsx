@@ -29,6 +29,7 @@ it the whole state, the flag included, equals the uninterrupted run's.
 import dataclasses
 from pathlib import Path
 
+import numpy as np
 import pytest
 from conftest import (
     ELLIPSOID_DT_MS,
@@ -59,6 +60,7 @@ def _circulation(modules, lv_ellipsoid, *, scheme: str, fail_at: int | None = No
         lv_ellipsoid,
         circulation=True,
         circulation_scheme=scheme,
+        vary_potential=True,
     )
     driver = CirculationClock(
         problem,
@@ -92,6 +94,7 @@ def _cycle(modules, lv_ellipsoid, *, initialize: bool):
         lv_ellipsoid,
         circulation=False,
         cycle=True,
+        vary_potential=True,
     )
     cycle = CycleController(problem, {"ENDO": _cycle_params()}, preconditioner_lag=None)
     if initialize:
@@ -106,6 +109,13 @@ def _cycle(modules, lv_ellipsoid, *, initialize: bool):
         conductivity=conductivity,
     )
     return controller, cycle
+
+
+def _d_moved(controller: SimulationController) -> bool:
+    """The conductivity's displacement is nonzero: the restore or rollback has something
+    to get wrong."""
+    assert controller.conductivity is not None
+    return bool(np.max(np.abs(controller.conductivity.displacement.x.array)) > 0.0)
 
 
 def _steps(controller: SimulationController, n: int) -> None:
@@ -138,6 +148,7 @@ def test_restart_matches_the_uninterrupted_run_circulation_bdf2(
     _steps(b, K)
     # The BDF2 history is in use at the checkpoint, or this would be backward Euler.
     assert problem_b._circulation_steps >= 1
+    assert _d_moved(b)
     Checkpointer(b, tmp_path, physics=physics).write()
     at_checkpoint = _coupled_state(b)
 
@@ -163,6 +174,7 @@ def test_restart_matches_the_uninterrupted_run_cycle(tmp_path: Path, split_modul
 
     b, _ = _cycle(modules, lv_ellipsoid, initialize=True)
     _steps(b, K)
+    assert _d_moved(b)
     Checkpointer(b, tmp_path, physics=physics).write()
     at_checkpoint = _coupled_state(b)
 
@@ -185,6 +197,7 @@ def test_failed_step_rolls_back_under_the_circulation(split_modules, lv_ellipsoi
     modules = split_modules["zetasplit"]
     controller, _ = _circulation(modules, lv_ellipsoid, scheme="backward_euler", fail_at=2)
     controller.step()
+    assert _d_moved(controller)
     before = _coupled_state(controller)
 
     with pytest.raises(RuntimeError, match="did not converge"):

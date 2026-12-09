@@ -27,7 +27,7 @@ from mpi4py import MPI
 import dolfinx
 import numpy as np
 import pytest
-from conftest import _assert_same_state, _coupled_state, _FailOnce
+from conftest import _assert_same_state, _coupled_state, _FailOnce, _vary_potential
 
 from simcardemsx.checkpoint import (
     CycleState,
@@ -36,7 +36,7 @@ from simcardemsx.checkpoint import (
     restore_snapshot,
     take_snapshot,
 )
-from simcardemsx.controller import SimulationController, dolfin_ode_solver
+from simcardemsx.controller import SimulationController
 from simcardemsx.mechanics import Cycle, Solve
 
 DT_EP = 0.05
@@ -86,13 +86,7 @@ def _controller(
         scheme=scheme,
     )
     mechanics = problem if driver is None else driver(problem)
-    if ep_solver.pde is not None:
-        # A potential that varies in space, so that the diffusion matrix, and with it the
-        # conductivity's pull-back, can change the next EP step: a uniform one cannot.
-        ep_solver.pde.state.interpolate(lambda x: -80.0 + 40.0 * x[0] ** 2)
-        ode = dolfin_ode_solver(ep_solver)
-        ode.pde_to_ode()
-        ode.from_dolfin()
+    _vary_potential(ep_solver)
     return SimulationController(
         mechanics,
         ep_solver,

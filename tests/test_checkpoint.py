@@ -42,7 +42,12 @@ import dolfinx
 import io4dolfinx
 import numpy as np
 import pytest
-from conftest import _assert_same_state, _coupled_state, _crossbridge_factory
+from conftest import (
+    _assert_same_state,
+    _coupled_state,
+    _crossbridge_factory,
+    _vary_potential,
+)
 
 from simcardemsx import checkpoint
 from simcardemsx.checkpoint import (
@@ -54,7 +59,7 @@ from simcardemsx.checkpoint import (
     physics_hash,
     write_json,
 )
-from simcardemsx.controller import SimulationController, dolfin_ode_solver
+from simcardemsx.controller import SimulationController
 
 DT_EP = 0.05
 DT_MECH = 1.0
@@ -123,13 +128,7 @@ def build(
             ep_solver, conductivity = make_ep_solver(modules.ep, ep_mesh)
         else:
             ep_solver, conductivity = make_re_ep_solver(modules.ep, ep_mesh, ep)
-        if ep_solver.pde is not None:
-            # A potential that varies in space, so that the diffusion matrix, and with it
-            # the conductivity's pull-back, can change the result: a uniform one cannot.
-            ep_solver.pde.state.interpolate(lambda x: -80.0 + 40.0 * x[0] ** 2)
-            ode = dolfin_ode_solver(ep_solver)
-            ode.pde_to_ode()
-            ode.from_dolfin()
+        _vary_potential(ep_solver)
         return SimulationController(
             problem,
             ep_solver,
@@ -335,6 +334,21 @@ def test_restore_refuses_another_physics_hash(tmp_path, build):
     with pytest.raises(ValueError, match="physics"):
         check_restart(tmp_path, {**P, "scheme": "segregated"})
     check_restart(tmp_path, dict(reversed(P.items())))
+
+
+def test_restore_refuses_another_kind_of_conductivity_and_undoes_it(tmp_path, build):
+    """The conductivity's ``load_restart`` refuses metadata of another kind, after the
+    reads have begun: every component, ``conductivity.displacement`` included, is put
+    back as it was before the restore."""
+    b = _steps(build(), 2)
+    Checkpointer(b, tmp_path, physics=P).write()
+    meta = json.loads((tmp_path / RESTART_META).read_text())
+    meta["conductivity"] = {"kind": "reference"}
+    (tmp_path / RESTART_META).write_text(json.dumps(meta))
+
+    c = _steps(build(), 1)  # a state unlike the checkpoint's, with d moved
+    assert np.max(np.abs(c.conductivity.displacement.x.array)) > 0.0
+    _refused(c, Checkpointer(c, tmp_path, physics=P).restore, ValueError, "pulled-back")
 
 
 def test_restore_refuses_other_function_names(tmp_path, build):

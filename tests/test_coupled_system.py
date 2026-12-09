@@ -278,29 +278,37 @@ def test_conductivity_on_another_mesh_is_refused(split_modules, make_ep_solver, 
         )
 
 
+@pytest.mark.parametrize("refusal", ["dt_ratio", "missing", "no_pde", "other_mesh"])
 def test_a_refused_construction_does_not_touch_the_pde(
+    refusal,
     split_modules,
     make_ep_solver,
+    make_re_ep_solver,
     make_mechanics,
     monkeypatch,
 ):
-    """Every guard runs before ``bind`` and ``update``."""
+    """Every guard, the conductivity's own included, runs before ``bind`` and ``update``."""
     modules = split_modules["caisplit"]
-    ep_solver, conductivity = make_ep_solver(modules.ep, _unit_cube(1))
+    mesh = _unit_cube(1)
+    ep_solver, conductivity = make_ep_solver(modules.ep, mesh)
+    _, other = make_ep_solver(modules.ep, _unit_cube(2))
     problem, backend = make_mechanics(modules.mechanics, _unit_cube(1), quadrature_degree=2)
-    calls = []
-    monkeypatch.setattr(type(conductivity), "update", lambda self: calls.append("update"))
-    with pytest.raises(ValueError, match="multiple"):
-        SimulationController(
-            problem,
-            ep_solver,
-            backend,
-            modules,
-            1.0,
-            0.3,
-            conductivity=conductivity,
-        )
-    assert calls == []
+    dt_ep, given = 0.1, conductivity
+    if refusal == "dt_ratio":
+        dt_ep = 0.3
+    elif refusal == "missing":
+        given = None
+    elif refusal == "no_pde":
+        ep_solver, _ = make_re_ep_solver(modules.ep, mesh, "re-")
+    else:
+        given = other
+    touched = []
+    cls = type(conductivity)
+    monkeypatch.setattr(cls, "update", lambda self: touched.append("update"))
+    monkeypatch.setattr(cls, "bind", lambda self, u, pde: touched.append("bind"))
+    with pytest.raises(ValueError):
+        SimulationController(problem, ep_solver, backend, modules, 1.0, dt_ep, conductivity=given)
+    assert touched == []
     assert conductivity._pde is None
 
 
@@ -349,8 +357,7 @@ def test_step_updates_the_conductivity_after_the_backward_transfer(
     make_mechanics,
     monkeypatch,
 ):
-    """``update`` is called once per step, after ``plan.backward``, and again after a
-    retry of a failed step only through the restore."""
+    """``update`` is called once per step, directly after ``plan.backward``."""
     controller, _, conductivity, _ = _controller(split_modules, make_ep_solver, make_mechanics)
     calls = []
     monkeypatch.setattr(

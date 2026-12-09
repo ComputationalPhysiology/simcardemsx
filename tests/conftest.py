@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, cast
 
 from mpi4py import MPI
 
@@ -251,6 +251,20 @@ def _ep_solver(
         num_missing_variables=len(missing),
     )
     return beat.SplittingSolver(pde=pde, ode=ode, splitting="strang"), conductivity
+
+
+def _vary_potential(ep_solver: beat.SplittingSolver) -> None:
+    """Start ``ep_solver`` from a potential that varies in space (a no-op without a PDE).
+
+    A uniform potential does not diffuse, so the diffusion matrix, and with it the
+    conductivity's pull-back, could not change the result. The cell states follow ``v``.
+    """
+    if ep_solver.pde is None:
+        return
+    cast(Any, ep_solver.pde).state.interpolate(lambda x: -80.0 + 40.0 * x[0] ** 2)
+    ode = dolfin_ode_solver(ep_solver)
+    ode.pde_to_ode()
+    ode.from_dolfin()
 
 
 def _re_ep_solver(
@@ -814,6 +828,7 @@ def _ellipsoid_ep_mechanics(
     mech_parameters: Mapping[str, float] | None = None,
     quadrature_degree: int = ELLIPSOID_QUADRATURE_DEGREE,
     circulation_scheme: str = "backward_euler",
+    vary_potential: bool = False,
 ) -> tuple[
     beat.SplittingSolver,
     pulse.DynamicProblem,
@@ -848,6 +863,9 @@ def _ellipsoid_ep_mechanics(
     ``pulse.cycle.CycleController`` to switch between constraints; the caller builds
     and initializes that controller. Newton's budget is then
     :data:`CYCLE_SNES_MAX_IT` iterations. With neither, there is no cavity at all.
+    ``vary_potential=True`` starts EP from a potential that varies in space
+    (:func:`_vary_potential`), so that the diffusion matrix matters; the default, a
+    uniform start, is what the shared gates A1, A2 and B2 use.
     ``circulation_scheme`` (``"backward_euler"`` or ``"bdf2"``) is the problem's
     ``circulation_scheme`` parameter; only a circulation reads it.
 
@@ -871,6 +889,8 @@ def _ellipsoid_ep_mechanics(
         )
     mesh = lv_ellipsoid.mesh
     ep_solver, conductivity = _ep_solver(ep_module, mesh)
+    if vary_potential:
+        _vary_potential(ep_solver)
 
     geometry = pulse.HeartGeometry.from_cardiac_geometries(
         lv_ellipsoid,
