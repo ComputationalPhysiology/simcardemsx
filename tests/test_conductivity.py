@@ -71,7 +71,7 @@ def test_tensor_under_a_uniform_deformation():
     pc.update()
     tdim = mesh.topology.dim
     ncells = mesh.topology.index_map(tdim).size_local
-    mid = dolfinx.mesh.compute_midpoints(mesh, tdim, np.arange(ncells, dtype=np.int32))
+    # DG0 interpolation points are the cell midpoints, where the Expression is evaluated.
     T = dolfinx.fem.functionspace(mesh, ("DG", 0, (3, 3)))
     expr = dolfinx.fem.Expression(pc.M, T.element.interpolation_points)
     out = dolfinx.fem.Function(T)
@@ -80,7 +80,6 @@ def test_tensor_under_a_uniform_deformation():
     M0 = 0.1 * np.eye(3) + (0.3 - 0.1) * np.outer(f, f)
     expected = np.linalg.det(F_AFFINE) * np.linalg.inv(F_AFFINE) @ M0 @ np.linalg.inv(F_AFFINE).T
     got = out.x.array.reshape(ncells, 3, 3)
-    assert mid.shape[0] == ncells
     np.testing.assert_allclose(got, np.broadcast_to(expected, got.shape), rtol=1e-12, atol=1e-15)
 
 

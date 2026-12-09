@@ -54,8 +54,10 @@ $\mathbf{F}$ divides by its determinant. With P1 the gradient, and so $\mathbf{F
 constant in each cell.
 
 A slab run with the conductivity pulled back by a prescribed stretch activates at the same
-times, to 1e-14 ms with a direct solver, as the same equation on the stretched mesh with
-the reference conductivity. With the reference conductivity instead, a sheared slab misses by 0.39 ms.
+times as the same equation on the stretched mesh, to about 3e-14 ms with a direct solver,
+which is round-off. The stretched-mesh run uses χ/J and the stimulus amplitude divided by
+J, because J multiplies only the diffusion term in the pulled-back equation. With the
+reference conductivity instead, a sheared slab misses by 0.39 ms.
 
 ### The compiled cell step
 

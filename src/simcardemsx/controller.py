@@ -95,7 +95,9 @@ class SimulationController:
         ``dt_ep``.
     conductivity:
         The :class:`~simcardemsx.conductivity.PulledBackConductivity` the PDE was
-        built with (``conductivity=PulledBackConductivity(ep_mesh, M).M``). Required
+        built with: the PDE takes ``M=conductivity.M`` (where ``conductivity =
+        PulledBackConductivity(ep_mesh, M)``), and the object itself is passed as
+        ``conductivity=``. Required
         when ``ep_solver.pde`` is not ``None``, and refused when it is (reaction-eikonal
         without a PDE). The controller binds it to the mechanics displacement, updates
         it at construction, so a problem that starts deformed is followed, and after
