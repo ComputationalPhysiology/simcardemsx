@@ -195,6 +195,7 @@ import cardiac_geometries
 import cardiac_geometries.geometry
 from simcardemsx.backends import GeneratedActivation
 from simcardemsx.checkpoint import IO_BACKEND, Checkpointer
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.mechanics import CirculationClock
 from simcardemsx.ode_model import EP_SCHEME, compile_ep_scheme, load_ode_modules
@@ -616,6 +617,7 @@ def model_settings() -> dict[str, Any]:
             },
             "cell_scheme": EP_SCHEME,
             "splitting": "strang",
+            "conductivity": "pulled_back",
             "chi_per_mm": 140.0,
             "C_m_uF_per_mm2": 0.01,
         },
@@ -1300,9 +1302,13 @@ def make_ep_solver(
     t_a: dolfinx.fem.Function | None = None,
     activation=None,
     starts_ms: Sequence[float] = (),
-) -> beat.SplittingSolver:
+) -> tuple[beat.SplittingSolver, PulledBackConductivity | None]:
     """beat's monodomain splitting solver on the EP mesh (in metres), with P1 on it as its
-    ODE space and ``fun`` (:func:`ep_step`) as its cell step.
+    ODE space and ``fun`` (:func:`ep_step`) as its cell step, and its conductivity.
+
+    The PDE is built with the conductivity pulled back by the mechanics' displacement
+    (:class:`~simcardemsx.conductivity.PulledBackConductivity`), which the controller
+    updates; ``re-`` has no PDE, so its conductivity is ``None``.
 
     ``states`` and ``parameters`` have one column per P1 dof (:func:`node_columns` of the
     cell types ``ep.celltype``), and so do the missing variables: the transfer plan writes
@@ -1333,6 +1339,7 @@ def make_ep_solver(
             for name, value in conductivities.items()
         },
     )
+    conductivity = PulledBackConductivity(mesh, M) if ep_mode != "re-" else None
     time_ms = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
     I_s = (
         None
@@ -1345,7 +1352,7 @@ def make_ep_solver(
     pde = beat.MonodomainModel(
         time=time_ms,
         mesh=mesh,
-        M=M,
+        M=conductivity.M if conductivity is not None else M,
         I_s=I_s,
         C_m=C_m.to(f"uF/{mesh_unit}**2").magnitude,
         dx=ufl.dx(domain=mesh),
@@ -1373,7 +1380,8 @@ def make_ep_solver(
         num_missing_variables=len(missing),
     )
     if ep_mode in ("synchronous", "durrer"):
-        return beat.SplittingSolver(pde=pde, ode=ode, splitting=ep_settings["splitting"])
+        solver = beat.SplittingSolver(pde=pde, ode=ode, splitting=ep_settings["splitting"])
+        return solver, conductivity
     if t_a is None:
         raise ValueError(f"--ep {ep_mode} needs the activation times t_a")
     foot_ode = FootCurrentODESolver(
@@ -1382,11 +1390,12 @@ def make_ep_solver(
         foot=ExponentialFoot(**ep_settings["eikonal"]["foot"]),
         period=ep_settings["eikonal"]["period_ms"],
     )
-    return beat.SplittingSolver(
+    solver = beat.SplittingSolver(
         pde=pde if ep_mode == "re+" else None,
         ode=foot_ode,
         splitting=ep_settings["splitting"],
     )
+    return solver, conductivity
 
 
 def pv_point(geodir: Path) -> np.ndarray:
@@ -1857,7 +1866,7 @@ def main(argv: list[str] | None = None):
         activation = durrer_activation(ep, anterior_point)
         starts_ms = durrer_starts(args.t_end, PERIOD)
     t_a = eikonal_activation(ep, run_settings) if args.ep_mode in ("re+", "re-") else None
-    ep_solver = make_ep_solver(
+    ep_solver, conductivity = make_ep_solver(
         modules.ep,
         ep,
         calibration["conductivities"],
@@ -1887,6 +1896,7 @@ def main(argv: list[str] | None = None):
         modules,
         dt_mech,
         run_settings["dt_ep"],
+        conductivity=conductivity,
     )
 
     if not args.restart:

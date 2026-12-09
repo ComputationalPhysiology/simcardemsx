@@ -588,6 +588,21 @@ def test_physics_records_the_ep_numerics():
     assert "theta" not in ep
 
 
+def test_the_pulled_back_conductivity_is_physics():
+    """The key is in the physics, and removing it moves the hash, so a checkpoint from
+    before the pulled-back conductivity is refused."""
+    import copy
+
+    from simcardemsx.checkpoint import physics_hash
+
+    slab = _import("main")
+    physics = slab.physics(slab.parse_args(["--odefile", str(_odefile())]))
+    assert physics["ep"]["conductivity"] == "pulled_back"
+    without = copy.deepcopy(physics)
+    del without["ep"]["conductivity"]
+    assert physics_hash(without) != physics_hash(physics)
+
+
 def test_split_and_odefile_are_exclusive():
     slab = _import("main")
     with pytest.raises(SystemExit):

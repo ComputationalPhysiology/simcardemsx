@@ -65,6 +65,7 @@ import cardiac_geometries
 import cardiac_geometries.geometry
 from simcardemsx.backends import CrossbridgeSegregated, GeneratedActivation
 from simcardemsx.checkpoint import Checkpointer
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
@@ -186,6 +187,7 @@ def model_settings(split: str | None = None) -> dict[str, Any]:
             "ode_parameters": {"i_Stim_Amplitude": 0.0},
             "cell_scheme": EP_SCHEME,
             "splitting": "strang",
+            "conductivity": "pulled_back",
             "chi_per_mm": 140.0,
             "C_m_uF_per_mm2": 0.01,
             "conductivities_S_per_m": {
@@ -519,8 +521,12 @@ def make_ep_solver(
     run_settings: Mapping[str, Any],
     ep: str,
     stim_tags,
-) -> beat.SplittingSolver:
-    """EP on ``ep_geo``, from ``run_settings`` (:func:`model_settings`).
+) -> tuple[beat.SplittingSolver, PulledBackConductivity | None]:
+    """EP on ``ep_geo``, from ``run_settings`` (:func:`model_settings`), and its conductivity.
+
+    The PDE is built with the conductivity pulled back by the mechanics' displacement
+    (:class:`~simcardemsx.conductivity.PulledBackConductivity`), which the controller
+    updates; ``re-`` has no PDE, so its conductivity is ``None``.
 
     ``monodomain``: beat's monodomain splitting solver, the cells activated by the PDE
     stimulus on the cells tagged ``STIM_MARKER`` in ``stim_tags``. ``re+`` and ``re-``:
@@ -565,6 +571,8 @@ def make_ep_solver(
         g_et=sigma["sigma_et"] * beat.units.ureg("S/m"),
     )
 
+    conductivity = PulledBackConductivity(ep_mesh, M) if ep != "re-" else None
+
     time_ep = dolfinx.fem.Constant(ep_mesh, 0.0)
 
     stimulus = ep_settings["stimulus"]
@@ -585,7 +593,7 @@ def make_ep_solver(
     pde = beat.MonodomainModel(
         time=time_ep,
         mesh=ep_mesh,
-        M=M,
+        M=conductivity.M if conductivity is not None else M,
         I_s=I_s,
         C_m=C_m.to(f"uF/{mesh_unit}**2").magnitude,
         dx=ep_geo.dx,
@@ -618,7 +626,8 @@ def make_ep_solver(
     )
 
     if ep == "monodomain":
-        return beat.SplittingSolver(pde=pde, ode=ode, splitting=ep_settings["splitting"])
+        solver = beat.SplittingSolver(pde=pde, ode=ode, splitting=ep_settings["splitting"])
+        return solver, conductivity
 
     eikonal = ep_settings["eikonal"]
     cvs = eikonal["cv_mm_per_ms"]
@@ -636,11 +645,12 @@ def make_ep_solver(
         mesh_unit=mesh_unit,
     )
     foot_ode = FootCurrentODESolver(ode, t_a, foot=ExponentialFoot(**eikonal["foot"]))
-    return beat.SplittingSolver(
+    solver = beat.SplittingSolver(
         pde=pde if ep == "re+" else None,
         ode=foot_ode,
         splitting=ep_settings["splitting"],
     )
+    return solver, conductivity
 
 
 def main(argv: list[str] | None = None):
@@ -715,7 +725,13 @@ def main(argv: list[str] | None = None):
     # ---------------------------------------------------------
     # 3. Setup EP Solver (fenicsx-beat)
     # ---------------------------------------------------------
-    ep_solver = make_ep_solver(ep_module, ep_geo, run_settings, args.ep_mode, stim_tags)
+    ep_solver, conductivity = make_ep_solver(
+        ep_module,
+        ep_geo,
+        run_settings,
+        args.ep_mode,
+        stim_tags,
+    )
     ode = dolfin_ode_solver(ep_solver)
 
     # ---------------------------------------------------------
@@ -830,6 +846,7 @@ def main(argv: list[str] | None = None):
         ode_modules=modules,
         dt_mech=dt_mech,
         dt_ep=run_settings["dt_ep"],
+        conductivity=conductivity,
     )
 
     if not args.restart and isinstance(backend, GeneratedActivation):
