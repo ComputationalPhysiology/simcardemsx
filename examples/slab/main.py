@@ -65,7 +65,7 @@ import cardiac_geometries
 import cardiac_geometries.geometry
 from simcardemsx.backends import CrossbridgeSegregated, GeneratedActivation
 from simcardemsx.checkpoint import Checkpointer
-from simcardemsx.conductivity import PulledBackConductivity
+from simcardemsx.conductivity import Conductivity, PulledBackConductivity, ReferenceConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
@@ -86,6 +86,12 @@ from scheme_comparison.record import Recorder  # noqa: E402
 logger = logging.getLogger(__name__)
 DEFAULT_SPLIT = "zeta"
 EP_MODES = ("monodomain", "re+", "re-")
+#: --conductivity: the monodomain conductivity pulled back by the displacement, or the
+#: reference one, which ignores the deformation (for looking at the pull-back's influence).
+CONDUCTIVITIES: dict[str, type[Conductivity]] = {
+    "pulled_back": PulledBackConductivity,
+    "reference": ReferenceConductivity,
+}
 SCHEMES = ("monolithic", "segregated", "stabilized")
 CROSSBRIDGE_MODELS = ("Land2017", "RDQ18", "RDQ20MF", "Lewalle2024")
 T_END = 400.0  # ms
@@ -169,7 +175,7 @@ def material_parameters() -> dict[str, Any]:
     return parameters
 
 
-def model_settings(split: str | None = None) -> dict[str, Any]:
+def model_settings(split: str | None = None, conductivity: str = "pulled_back") -> dict[str, Any]:
     """The model as the run reads it, as plain values: the time step of EP, the slab,
     EP's ODE space, conductivities, chi, C_m and stimulus, and the mechanics' spaces,
     compressibility, material (in base units: Pa) and boundary conditions.
@@ -187,7 +193,7 @@ def model_settings(split: str | None = None) -> dict[str, Any]:
             "ode_parameters": {"i_Stim_Amplitude": 0.0},
             "cell_scheme": EP_SCHEME,
             "splitting": "strang",
-            "conductivity": "pulled_back",
+            "conductivity": conductivity,
             "chi_per_mm": 140.0,
             "C_m_uF_per_mm2": 0.01,
             "conductivities_S_per_m": {
@@ -363,6 +369,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "ms, a whole multiple of --dt-mech (default: --dt-mech).",
     )
     parser.add_argument(
+        "--conductivity",
+        choices=tuple(CONDUCTIVITIES),
+        default="pulled_back",
+        help="The monodomain conductivity: pulled back by the mechanics displacement "
+        "(default), or the reference one, which ignores the deformation, to look at the "
+        "pull-back's influence. The choice is physics; re- has no PDE and uses neither.",
+    )
+    parser.add_argument(
         "--save-every-ep",
         type=float,
         default=1.0,
@@ -434,7 +448,7 @@ def settings(args: argparse.Namespace) -> dict[str, Any]:
         "name": odefile.name,
         "sha256": hashlib.sha256(odefile.read_bytes()).hexdigest(),
     }
-    return {**arguments, **model_settings(args.split)}
+    return {**arguments, **model_settings(args.split, args.conductivity)}
 
 
 def physics(args: argparse.Namespace) -> dict[str, Any]:
@@ -521,12 +535,14 @@ def make_ep_solver(
     run_settings: Mapping[str, Any],
     ep: str,
     stim_tags,
-) -> tuple[beat.SplittingSolver, PulledBackConductivity | None]:
+) -> tuple[beat.SplittingSolver, Conductivity | None]:
     """EP on ``ep_geo``, from ``run_settings`` (:func:`model_settings`), and its conductivity.
 
     The PDE is built with the conductivity pulled back by the mechanics' displacement
     (:class:`~simcardemsx.conductivity.PulledBackConductivity`), which the controller
-    updates; ``re-`` has no PDE, so its conductivity is ``None``.
+    updates, or, when ``run_settings["ep"]["conductivity"]`` is ``"reference"``, with the
+    reference one (:class:`~simcardemsx.conductivity.ReferenceConductivity`); ``re-`` has
+    no PDE, so its conductivity is ``None``.
 
     ``monodomain``: beat's monodomain splitting solver, the cells activated by the PDE
     stimulus on the cells tagged ``STIM_MARKER`` in ``stim_tags``. ``re+`` and ``re-``:
@@ -571,7 +587,8 @@ def make_ep_solver(
         g_et=sigma["sigma_et"] * beat.units.ureg("S/m"),
     )
 
-    conductivity = PulledBackConductivity(ep_mesh, M) if ep != "re-" else None
+    kind = CONDUCTIVITIES[ep_settings["conductivity"]]
+    conductivity = kind(ep_mesh, M) if ep != "re-" else None
 
     time_ep = dolfinx.fem.Constant(ep_mesh, 0.0)
 
