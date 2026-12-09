@@ -32,6 +32,7 @@ from .checkpoint import (
     restore_snapshot,
     take_snapshot,
 )
+from .conductivity import PulledBackConductivity
 from .mechanics import Cycle, as_driver
 from .transfer_plan import TransferPlan, resolve
 
@@ -92,6 +93,15 @@ class SimulationController:
     dt_mech, dt_ep:
         Mechanics and EP time steps, in ms. ``dt_mech`` must be a whole multiple of
         ``dt_ep``.
+    conductivity:
+        The :class:`~simcardemsx.conductivity.PulledBackConductivity` the PDE was
+        built with (``conductivity=PulledBackConductivity(ep_mesh, M).M``). Required
+        when ``ep_solver.pde`` is not ``None``, and refused when it is (reaction-eikonal
+        without a PDE). The controller binds it to the mechanics displacement, updates
+        it at construction, so a problem that starts deformed is followed, and after
+        every step's backward transfer. Whoever changes ``u`` outside :meth:`step` calls
+        ``controller.conductivity.update()``, as for ``plan.backward()``. The PDE's use
+        of ``conductivity.M`` cannot be checked: beat has no public form.
 
     Attributes
     ----------
@@ -110,7 +120,9 @@ class SimulationController:
         If ``backend`` is not the problem's active model, if ``dt_mech`` is not a
         multiple of ``dt_ep``, if the problem is a ``pulse.DynamicProblem`` whose
         ``parameters["dt"]`` does not equal ``dt_mech``, or if the backend stores its
-        states on a quadrature space whose degree differs from the mechanics form's.
+        states on a quadrature space whose degree differs from the mechanics form's, or
+        if ``conductivity`` is missing with a PDE, given without one, or built on another
+        mesh than the PDE's.
     TypeError
         If ``ep_solver.ode`` is neither a :class:`beat.odesolver.DolfinODESolver` nor a
         :class:`beat.reaction_eikonal.FootCurrentODESolver` around one.
@@ -127,6 +139,7 @@ class SimulationController:
         ode_modules: ODEModules,
         dt_mech: float,
         dt_ep: float,
+        conductivity: PulledBackConductivity | None = None,
     ):
         self.mechanics = as_driver(mechanics)
         problem = self.mechanics.problem
@@ -174,6 +187,25 @@ class SimulationController:
         # the one-model solver: it writes into its missing_variables and parameters arrays.
         ode = dolfin_ode_solver(ep_solver)
 
+        pde = ep_solver.pde
+        if pde is not None and conductivity is None:
+            raise ValueError(
+                "ep_solver has a PDE, so a PulledBackConductivity is required: build the "
+                "PDE with M=PulledBackConductivity(ep_mesh, M).M and pass that object as "
+                "conductivity=.",
+            )
+        if pde is None and conductivity is not None:
+            raise ValueError(
+                "ep_solver has no PDE (reaction-eikonal without one), so there is no "
+                "conductivity to pull back: pass no PulledBackConductivity.",
+            )
+        if conductivity is not None and conductivity.ep_mesh is not cast(Any, pde).mesh:
+            raise ValueError(
+                "The PulledBackConductivity was built on another mesh than the PDE's: "
+                "build it on the PDE's mesh, PulledBackConductivity(ep_mesh, M), and the "
+                "PDE with M=conductivity.M.",
+            )
+
         self.ep_solver = ep_solver
         self.backend = backend
         self.ode_modules = ode_modules
@@ -196,6 +228,11 @@ class SimulationController:
         self.mech_step_idx = 0
         self.t_failed: float | None = None
 
+        self.conductivity = conductivity
+        if conductivity is not None:
+            conductivity.bind(problem.u, cast(Any, pde))
+            conductivity.update()
+
     # ------------------------------------------------------------------
     # Components, snapshots and restore
     # ------------------------------------------------------------------
@@ -205,14 +242,21 @@ class SimulationController:
     def components(self) -> list[Checkpointable]:
         """Everything whose state the coupled run carries from step to step, in the
         order it is restored: EP, the transfer plan (the rows of EP's arrays that come
-        from the backend), the mechanics problem, the cycle controller (only when the
-        driver is a :class:`~simcardemsx.mechanics.Cycle`), the backend, and the
-        controller itself."""
+        from the backend), the mechanics problem, the pulled-back conductivity (when
+        there is one), the cycle controller (only when the driver is a
+        :class:`~simcardemsx.mechanics.Cycle`), the backend, and the controller itself.
+
+        The conductivity comes directly after :class:`MechanicsState`: it has no
+        Functions, and its restore moves the restored ``u`` onto the EP mesh and
+        reassembles the PDE's matrix, so ``u`` must be back first. Before it, it would
+        reassemble from the displacement of the step that failed."""
         components: list[Checkpointable] = [
             EPState(self.ep_solver, self._state_names),
             self.plan,
             MechanicsState(self.mechanics.problem),
         ]
+        if self.conductivity is not None:
+            components.append(self.conductivity)
         if isinstance(self.mechanics, Cycle):
             components.append(CycleState(self.mechanics.controller))
         # Both CoupledBackends are Checkpointable; the protocol does not say so.
@@ -280,8 +324,8 @@ class SimulationController:
         new ``t``; ``backend.begin_step(t_n, dt_mech)``, which prepares the step from
         the old ``t``; ``self.mechanics.advance(t_n, dt_mech)``;
         ``backend.post_solve()``, which accepts the step; the backend's outputs back
-        into EP's arrays; the step counter; ``mech_callback(t, mech_step_idx,
-        newton_iterations)``.
+        into EP's arrays; the conductivity's update from the new ``u``; the step counter;
+        ``mech_callback(t, mech_step_idx, newton_iterations)``.
 
         If anything before ``mech_callback`` raises (any ``BaseException``,
         ``KeyboardInterrupt`` included), or ``advance`` returns ``False``, the step is
@@ -322,6 +366,8 @@ class SimulationController:
                 )
             self.backend.post_solve()
             self.plan.backward()
+            if self.conductivity is not None:
+                self.conductivity.update()
             self.mech_step_idx += 1
         except BaseException as error:
             try:
