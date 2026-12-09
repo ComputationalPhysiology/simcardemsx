@@ -134,3 +134,16 @@ def test_fixture_ep_solvers_use_strang_without_deprecated_api(
         else:
             solver = make_re_ep_solver(modules.ep, _unit_cube(1), mode)
     assert solver.splitting == "strang"
+
+
+def test_ep_fixture_solves_with_cg_amg(split_modules, make_ep_solver):
+    """beat 0.17 defaults its PDE to CG + BoomerAMG; the fixtures must take that default.
+
+    The KSP is read as beat's own tests read it (``pde._solver.solver``). Under beat 0.15
+    the default is LU, so this fails there, which is why the floor is raised.
+    """
+    modules = split_modules["caisplit"]
+    solver = make_ep_solver(modules.ep, _unit_cube(1))
+    ksp = solver.pde._solver.solver
+    assert ksp.getType() == "cg"
+    assert ksp.getPC().getType() == "hypre"

@@ -211,6 +211,7 @@ hsp
 hssp
 hstack
 hyperelastic
+hypre
 icntl
 iF
 iFp

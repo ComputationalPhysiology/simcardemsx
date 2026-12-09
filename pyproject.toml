@@ -40,7 +40,8 @@ dependencies = [
     # which rodero_05's Durrer activation uses.
     # 0.16.0 is the first release whose C backend compiles a split model's missing variables,
     # which compile_ep_scheme uses.
-    "fenicsx-beat>=0.16.0",
+    # 0.17.1 adds update_matrix() (B2) and defaults the PDE to CG + BoomerAMG, not LU.
+    "fenicsx-beat>=0.17.1",
     # crossbridge backs the Ca_i-split activation backend and is imported at
     # package import time via simcardemsx.backends. 0.3.3 is the first release whose
     # RDQ20MF can take a step longer than its 25 us RU step (gate X2), and 0.3.4 the
