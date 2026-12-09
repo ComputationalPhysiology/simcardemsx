@@ -93,7 +93,8 @@ When the controller is built it checks that:
 - the backend's quadrature degree is the mechanics form's;
 - the EP solver's ODE solver is a `beat.odesolver.DolfinODESolver`, or beat's
   reaction-eikonal `FootCurrentODESolver` around one;
-- a conductivity is given exactly when the EP solver has a PDE, and it is on the PDE's mesh.
+- a conductivity (pulled back, or the reference one) is given exactly when the EP solver has
+  a PDE, and it is on the PDE's mesh.
 
 ## Units
 

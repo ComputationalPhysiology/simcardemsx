@@ -47,6 +47,13 @@ mesh) and has beat reassemble the PDE matrix (`update_matrix()`, beat 0.17.1). I
 required when the EP solver has a PDE and refused when it has none (R-E−). Code that
 changes the displacement outside `step()` calls `controller.conductivity.update()` itself.
 
+To look at the influence of the pull-back, build a
+`simcardemsx.conductivity.ReferenceConductivity(ep_mesh, M)` instead and pass it the same
+way. Its `M` is the `M` given and its `update()` does nothing, so EP keeps the reference
+conductivity whatever the deformation, as simcardemsx did before the pull-back. The slab
+example takes `--conductivity reference` for it. The two share the checkpoint namespace
+`conductivity`, and each refuses a checkpoint of the other.
+
 The displacement is vector P1 on the EP mesh, whatever the degree of the mechanics. UFL's
 estimated quadrature degree of the pulled-back form is 13 with DG0 fibres and 15 with DG1
 when the displacement is P2, against 0 and 2 for the reference form, because the inverse of

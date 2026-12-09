@@ -1,4 +1,5 @@
-"""PulledBackConductivity: J F^-1 M F^-T from the mechanics displacement."""
+"""PulledBackConductivity: J F^-1 M F^-T from the mechanics displacement; and
+ReferenceConductivity, the reference M with the same interface."""
 
 from mpi4py import MPI
 
@@ -9,7 +10,7 @@ import pytest
 import ufl
 
 from simcardemsx.checkpoint import Checkpointable
-from simcardemsx.conductivity import PulledBackConductivity
+from simcardemsx.conductivity import PulledBackConductivity, ReferenceConductivity
 from simcardemsx.interpolation import TransferOperator
 
 F_AFFINE = np.array([[1.2, 0.3, 0.0], [0.0, 0.9, 0.0], [0.0, 0.0, 1.1]])
@@ -182,3 +183,67 @@ def test_restart_contract():
 
     with pytest.raises(ValueError):
         pc.load_restart([], {"kind": "reference"})
+
+
+def test_reference_tensor_is_the_given_M():
+    mesh = _cube(2)
+    M, _ = _reference_M(mesh)
+    rc = ReferenceConductivity(mesh, M)
+    assert rc.M is M
+    assert rc.reference is M
+
+
+def test_reference_update_leaves_the_matrix_alone(monkeypatch):
+    """A deformed ``u`` and an ``update`` change nothing: one PDE step equals that of a
+    PDE that never saw a displacement, bit for bit, and ``update_matrix`` is not called."""
+    mesh = _cube()
+    M, _ = _reference_M(mesh)
+    dt = 0.1
+
+    rc = ReferenceConductivity(mesh, M)
+    A = _pde(mesh, rc)
+    rc.bind(_u(mesh), A)
+    calls = []
+    monkeypatch.setattr(A, "update_matrix", lambda: calls.append(1))
+    rc.update()
+    assert calls == []
+    A.step((0.0, dt))
+
+    B = _pde(mesh, ReferenceConductivity(mesh, M))
+    B.step((0.0, dt))
+    assert np.array_equal(A.v.x.array, B.v.x.array)
+
+
+def test_reference_update_before_bind_raises():
+    mesh = _cube(2)
+    rc = ReferenceConductivity(mesh, 0.1)
+    with pytest.raises(RuntimeError):
+        rc.update()
+
+
+def test_reference_bind_refuses_another_mesh_or_a_scalar_u():
+    mesh = _cube(2)
+    rc = ReferenceConductivity(mesh, 0.1)
+    other = _cube(2)
+    with pytest.raises(ValueError):
+        rc.bind(_u(other), _pde(other, ReferenceConductivity(other, 0.1)))
+    scalar = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("Lagrange", 1)))
+    with pytest.raises(ValueError):
+        rc.bind(scalar, _pde(mesh, rc))
+
+
+def test_reference_restart_contract():
+    """The same namespace as the pulled-back conductivity, and each refuses the other's
+    checkpoint by its ``kind``."""
+    mesh = _cube(2)
+    rc = ReferenceConductivity(mesh, 0.1)
+    assert isinstance(rc, Checkpointable)
+    assert rc.namespace == PulledBackConductivity.namespace == "conductivity"
+    assert rc.restart_functions() == []
+    assert rc.restart_metadata() == {"kind": "reference"}
+    rc.load_restart([], {"kind": "reference"})
+    with pytest.raises(ValueError, match="reference"):
+        rc.load_restart([], {"kind": "pulled_back"})
+    pc = PulledBackConductivity(mesh, 0.1)
+    with pytest.raises(ValueError, match="pulled-back"):
+        pc.load_restart([], rc.restart_metadata())

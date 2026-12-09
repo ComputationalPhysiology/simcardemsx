@@ -32,7 +32,7 @@ from .checkpoint import (
     restore_snapshot,
     take_snapshot,
 )
-from .conductivity import PulledBackConductivity
+from .conductivity import Conductivity
 from .mechanics import Cycle, as_driver
 from .transfer_plan import TransferPlan, resolve
 
@@ -97,7 +97,9 @@ class SimulationController:
         The :class:`~simcardemsx.conductivity.PulledBackConductivity` the PDE was
         built with: the PDE takes ``M=conductivity.M`` (where ``conductivity =
         PulledBackConductivity(ep_mesh, M)``), and the object itself is passed as
-        ``conductivity=``. Required
+        ``conductivity=``. A :class:`~simcardemsx.conductivity.ReferenceConductivity`,
+        built and passed the same way, keeps the reference ``M`` instead, for looking
+        at the influence of the pull-back: its ``update`` does nothing. Required
         when ``ep_solver.pde`` is not ``None``, and refused when it is (reaction-eikonal
         without a PDE). The controller binds it to the mechanics displacement, updates
         it at construction, so a problem that starts deformed is followed, and after
@@ -141,7 +143,7 @@ class SimulationController:
         ode_modules: ODEModules,
         dt_mech: float,
         dt_ep: float,
-        conductivity: PulledBackConductivity | None = None,
+        conductivity: Conductivity | None = None,
     ):
         self.mechanics = as_driver(mechanics)
         problem = self.mechanics.problem
@@ -194,18 +196,19 @@ class SimulationController:
             raise ValueError(
                 "ep_solver has a PDE, so a PulledBackConductivity is required: build the "
                 "PDE with M=PulledBackConductivity(ep_mesh, M).M and pass that object as "
-                "conductivity=.",
+                "conductivity= (or a ReferenceConductivity, built and passed the same "
+                "way, to keep the reference M).",
             )
         if pde is None and conductivity is not None:
             raise ValueError(
                 "ep_solver has no PDE (reaction-eikonal without one), so there is no "
-                "conductivity to pull back: pass no PulledBackConductivity.",
+                "conductivity to pull back: pass no PulledBackConductivity or "
+                "ReferenceConductivity.",
             )
         if conductivity is not None and conductivity.ep_mesh is not cast(Any, pde).mesh:
             raise ValueError(
-                "The PulledBackConductivity was built on another mesh than the PDE's: "
-                "build it on the PDE's mesh, PulledBackConductivity(ep_mesh, M), and the "
-                "PDE with M=conductivity.M.",
+                f"The {type(conductivity).__name__} was built on another mesh than the "
+                "PDE's: build it on the PDE's mesh, and the PDE with M=conductivity.M.",
             )
 
         self.ep_solver = ep_solver
@@ -244,8 +247,8 @@ class SimulationController:
     def components(self) -> list[Checkpointable]:
         """Everything whose state the coupled run carries from step to step, in the
         order it is restored: EP, the transfer plan (the rows of EP's arrays that come
-        from the backend), the mechanics problem, the pulled-back conductivity (when
-        there is one), the cycle controller (only when the driver is a
+        from the backend), the mechanics problem, the conductivity (when there is
+        one), the cycle controller (only when the driver is a
         :class:`~simcardemsx.mechanics.Cycle`), the backend, and the controller itself.
 
         The conductivity comes directly after :class:`MechanicsState`: it has no

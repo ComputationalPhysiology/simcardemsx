@@ -15,6 +15,10 @@ interpolated onto the EP mesh once per time step and ``F`` is built there.
 quadrature degree of ``J F^-1 M F^-T`` is 13 with DG0 fibres and 15 with DG1 when ``d``
 is P2, against 0 and 2 for the reference form, because ``inv(F)`` divides by ``det(F)``.
 With P1 ``d``, ``F`` is constant in each cell.
+
+:class:`ReferenceConductivity` keeps the reference ``M`` whatever the displacement, with the
+same interface, so that the influence of the pull-back can be looked at by running the
+same problem both ways.
 """
 
 from __future__ import annotations
@@ -128,3 +132,94 @@ class PulledBackConductivity:
                 f"Not a pulled-back conductivity's metadata (kind {metadata.get('kind')!r})",
             )
         self.update()
+
+
+class ReferenceConductivity:
+    """``M`` on the reference configuration, whatever the mechanics displacement.
+
+    The interface of :class:`PulledBackConductivity`, for comparing against it: build
+    it, pass ``M`` (the ``M`` given, unchanged) to the beat PDE, and pass the object to
+    the controller as ``conductivity=``. :meth:`update` does nothing, so the PDE's
+    matrix stays the one assembled from the reference ``M``, and EP does not see the
+    deformation. This is what simcardemsx did before the pull-back.
+
+    Parameters
+    ----------
+    ep_mesh
+        The EP mesh.
+    M
+        The conductivity tensor on the reference configuration (or a scalar).
+
+    Attributes
+    ----------
+    reference, M
+        The ``M`` given.
+    namespace
+        ``"conductivity"``, as :class:`PulledBackConductivity`'s, so the two cannot be
+        saved together, and a checkpoint of one is refused by the other (by the
+        metadata's ``kind``).
+    """
+
+    namespace = "conductivity"
+
+    def __init__(self, ep_mesh: dolfinx.mesh.Mesh, M: ufl.core.expr.Expr | float) -> None:
+        self.ep_mesh = ep_mesh
+        self.reference = M
+        # Any, as PulledBackConductivity's M (a UFL product) is: beat annotates its M as
+        # Coefficient | float, narrower than the expressions it takes.
+        self.M: Any = M
+        self._pde: beat.base_model.BaseModel | None = None
+
+    def bind(self, u: dolfinx.fem.Function, pde: beat.base_model.BaseModel) -> None:
+        """Check ``u`` and ``pde`` as :meth:`PulledBackConductivity.bind` does; ``u`` is
+        not read after.
+
+        Raises
+        ------
+        ValueError
+            If ``pde`` is not on ``ep_mesh``, or ``u`` is not a vector field with one
+            component per geometric dimension.
+        """
+        if pde.mesh is not self.ep_mesh:
+            raise ValueError("The PDE is not on the EP mesh this conductivity was built on")
+        gdim = self.ep_mesh.geometry.dim
+        if tuple(u.function_space.element.value_shape) != (gdim,):
+            raise ValueError(
+                f"u must be a vector field with {gdim} components, "
+                f"not shape {tuple(u.function_space.element.value_shape)}",
+            )
+        self._pde = pde
+
+    def update(self) -> None:
+        """Nothing: the reference ``M`` does not depend on the displacement.
+
+        Raises
+        ------
+        RuntimeError
+            Before :meth:`bind`, as :meth:`PulledBackConductivity.update` does.
+        """
+        if self._pde is None:
+            raise RuntimeError("bind(u, pde) must be called before update()")
+
+    def restart_functions(self) -> list[tuple[str, dolfinx.fem.Function]]:
+        """No Functions: there is no state."""
+        return []
+
+    def restart_metadata(self) -> dict[str, Any]:
+        return {"kind": "reference"}
+
+    def load_restart(
+        self,
+        functions: Sequence[tuple[str, dolfinx.fem.Function]],
+        metadata: Mapping[str, Any],
+    ) -> None:
+        """Raise ``ValueError`` for metadata of another kind (a pulled-back conductivity's
+        included); otherwise nothing."""
+        if metadata.get("kind") != "reference":
+            raise ValueError(
+                f"Not a reference conductivity's metadata (kind {metadata.get('kind')!r})",
+            )
+
+
+#: What :class:`~simcardemsx.controller.SimulationController` takes as ``conductivity=``.
+Conductivity = PulledBackConductivity | ReferenceConductivity

@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from simcardemsx.backends import GeneratedActivation
+from simcardemsx.conductivity import ReferenceConductivity
 from simcardemsx.controller import SimulationController
 
 
@@ -206,12 +207,25 @@ def test_ep_fixture_solves_with_cg_amg(split_modules, make_ep_solver):
     assert ksp.getPC().getType() == "hypre"
 
 
-def _controller(split_modules, make_ep_solver, make_mechanics, *, affine=None, **kw):
+def _controller(
+    split_modules,
+    make_ep_solver,
+    make_mechanics,
+    *,
+    affine=None,
+    conductivity_kind="pulled_back",
+    **kw,
+):
     """``(controller, ep_solver, conductivity, problem)`` on the caisplit, a 3 x 3 x 3 EP
     mesh over a one-element mechanics mesh; ``affine`` sets ``problem.u = affine @ x``
-    before the controller is built."""
+    before the controller is built, and ``conductivity_kind`` is ``make_ep_solver``'s
+    ``conductivity``."""
     modules = split_modules["caisplit"]
-    ep_solver, conductivity = make_ep_solver(modules.ep, _unit_cube(3))
+    ep_solver, conductivity = make_ep_solver(
+        modules.ep,
+        _unit_cube(3),
+        conductivity=conductivity_kind,
+    )
     problem, backend = make_mechanics(modules.mechanics, _unit_cube(1), quadrature_degree=2)
     if affine is not None:
         problem.u.interpolate(lambda x: (affine @ x).astype(dolfinx.default_scalar_type))
@@ -349,6 +363,43 @@ def test_a_deformed_start_is_followed_at_construction(
 
     undeformed, _ = make_ep_solver(modules.ep, _unit_cube(3))
     assert not np.array_equal(_diffuse_one_step(undeformed), followed)
+
+
+def test_a_reference_conductivity_ignores_the_deformation(
+    split_modules,
+    make_ep_solver,
+    make_mechanics,
+):
+    """The same deformed start under a ReferenceConductivity: one EP step equals the
+    undeformed one bit for bit, and the controller steps, saves and restores it as it
+    does the pulled-back one."""
+    affine = np.array([[0.2, 0.05, 0.0], [0.0, -0.1, 0.0], [0.0, 0.0, 0.1]])
+    controller, ep_solver, conductivity, _ = _controller(
+        split_modules,
+        make_ep_solver,
+        make_mechanics,
+        affine=affine,
+        conductivity_kind="reference",
+    )
+    assert isinstance(conductivity, ReferenceConductivity)
+    assert conductivity in controller.components()
+    snapshot = controller.snapshot()
+    controller.restore(snapshot)
+    ignored = _diffuse_one_step(ep_solver)
+
+    modules = split_modules["caisplit"]
+    undeformed, _ = make_ep_solver(modules.ep, _unit_cube(3), conductivity="reference")
+    np.testing.assert_array_equal(_diffuse_one_step(undeformed), ignored)
+    pulled_back, _, _, _ = _controller(
+        split_modules,
+        make_ep_solver,
+        make_mechanics,
+        affine=affine,
+    )
+    assert not np.array_equal(_diffuse_one_step(pulled_back.ep_solver), ignored)
+
+    controller.step()
+    assert controller.mech_step_idx == 1
 
 
 def test_step_updates_the_conductivity_after_the_backward_transfer(

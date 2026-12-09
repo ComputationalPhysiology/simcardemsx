@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal, NamedTuple, cast
+from typing import Any, Literal, NamedTuple, cast, overload
 
 from mpi4py import MPI
 
@@ -22,7 +22,7 @@ from beat.reaction_eikonal import FootCurrentODESolver
 
 from simcardemsx.backends import CrossbridgeSegregated, GeneratedActivation
 from simcardemsx.checkpoint import Checkpointable
-from simcardemsx.conductivity import PulledBackConductivity
+from simcardemsx.conductivity import PulledBackConductivity, ReferenceConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.mechanics import MechanicsDriver
 from simcardemsx.ode_model import EP_SCHEME, ODEModules, load_ode_modules
@@ -213,15 +213,39 @@ def split_modules(request, tmp_path_factory) -> dict[str, ODEModules]:
     return modules
 
 
+@overload
+def _ep_solver(
+    ep_module: ModuleType,
+    mesh: dolfinx.mesh.Mesh,
+    ode_element: tuple[str, int] = ...,
+    fun: Callable[..., Any] | None = ...,
+    conductivity: Literal["pulled_back"] = ...,
+) -> tuple[beat.SplittingSolver, PulledBackConductivity]: ...
+
+
+@overload
+def _ep_solver(
+    ep_module: ModuleType,
+    mesh: dolfinx.mesh.Mesh,
+    ode_element: tuple[str, int] = ...,
+    fun: Callable[..., Any] | None = ...,
+    *,
+    conductivity: Literal["reference"],
+) -> tuple[beat.SplittingSolver, ReferenceConductivity]: ...
+
+
 def _ep_solver(
     ep_module: ModuleType,
     mesh: dolfinx.mesh.Mesh,
     ode_element: tuple[str, int] = ("P", 1),
     fun: Callable[..., Any] | None = None,
-) -> tuple[beat.SplittingSolver, PulledBackConductivity]:
+    conductivity: Literal["pulled_back", "reference"] = "pulled_back",
+) -> tuple[beat.SplittingSolver, PulledBackConductivity | ReferenceConductivity]:
     """beat's monodomain splitting solver for a generated EP module, on ``mesh``, and the
     :class:`~simcardemsx.conductivity.PulledBackConductivity` its PDE was built with
-    (``M = 0.01`` pulled back), which the controller takes as ``conductivity=``.
+    (``M = 0.01`` pulled back), which the controller takes as ``conductivity=``;
+    ``conductivity="reference"`` gives a
+    :class:`~simcardemsx.conductivity.ReferenceConductivity` (``M = 0.01``) instead.
 
     ``fun`` is the cell step, by default the module's own numpy ``EP_SCHEME`` step.
 
@@ -232,8 +256,12 @@ def _ep_solver(
     """
     V = dolfinx.fem.functionspace(mesh, ode_element)
     time = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
-    conductivity = PulledBackConductivity(mesh, 0.01)
-    pde = beat.MonodomainModel(time=time, mesh=mesh, M=conductivity.M)
+    kinds: dict[str, type[PulledBackConductivity | ReferenceConductivity]] = {
+        "pulled_back": PulledBackConductivity,
+        "reference": ReferenceConductivity,
+    }
+    conductivity_object = kinds[conductivity](mesh, 0.01)
+    pde = beat.MonodomainModel(time=time, mesh=mesh, M=conductivity_object.M)
     v_ode = dolfinx.fem.Function(V)
     num_points = v_ode.x.array.size
     states = np.tile(ep_module.init_state_values()[:, None], (1, num_points))
@@ -250,7 +278,7 @@ def _ep_solver(
         missing_variables=np.zeros((len(missing), num_points)) if missing else None,
         num_missing_variables=len(missing),
     )
-    return beat.SplittingSolver(pde=pde, ode=ode, splitting="strang"), conductivity
+    return beat.SplittingSolver(pde=pde, ode=ode, splitting="strang"), conductivity_object
 
 
 def _vary_potential(ep_solver: beat.SplittingSolver) -> None:
@@ -1028,7 +1056,7 @@ def _coupled_state(
     """
     arrays: dict[str, np.ndarray] = {}
     metadata: dict[str, Any] = {}
-    if controller.conductivity is not None:
+    if isinstance(controller.conductivity, PulledBackConductivity):
         arrays["conductivity/displacement"] = controller.conductivity.displacement.x.array.copy()
     for component in [*controller.components(), *extra]:
         for name, f in component.restart_functions():
