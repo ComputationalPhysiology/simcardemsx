@@ -895,6 +895,14 @@ def main(argv: list[str] | None = None):
     ep_solver.ode.step = accumulate_time(ep_solver.ode.step, timings, "ep_ode_s")  # type: ignore[method-assign]
     if ep_solver.pde is not None:  # none under --ep re-, whose ep_pde_s stays 0
         ep_solver.pde.step = accumulate_time(ep_solver.pde.step, timings, "ep_pde_s")  # type: ignore[method-assign]
+        # The PDE matrix follows the displacement: its reassembly each mechanics step
+        # (the conductivity's update, after the solve) is PDE time too.
+        assert controller.conductivity is not None
+        controller.conductivity.update = accumulate_time(  # type: ignore[method-assign]
+            controller.conductivity.update,
+            timings,
+            "ep_pde_s",
+        )
     problem.solve = accumulate_time(problem.solve, timings, "mech_s")  # type: ignore[method-assign]
 
     # results.h5's fields. EP's are P1 copies of rows of the ODE's state array, refreshed
