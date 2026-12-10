@@ -121,7 +121,10 @@ def _controller_run(split_modules, make_ep_solver, make_mechanics, dt_mech: floa
     """Mean tension [kPa], EP's mean cai and mean J_TRPN at whole ms, for one backend."""
     modules = split_modules["caisplit"]
     ep, mech = modules
-    ep_solver = make_ep_solver(ep, dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3))
+    ep_solver, conductivity = make_ep_solver(
+        ep,
+        dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3),
+    )
     mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
     problem, backend = make_mechanics(
         mech,
@@ -130,7 +133,15 @@ def _controller_run(split_modules, make_ep_solver, make_mechanics, dt_mech: floa
         scheme="stabilized",
         backend_factory=_crossbridge_factory("Land2017", mech) if kind == "crossbridge" else None,
     )
-    controller = SimulationController(problem, ep_solver, backend, modules, dt_mech, 0.05)
+    controller = SimulationController(
+        problem,
+        ep_solver,
+        backend,
+        modules,
+        dt_mech,
+        0.05,
+        conductivity=conductivity,
+    )
     ode = ep_solver.ode
     cai = ep.state_index("cai")
     j_trpn = ep.missing["J_TRPN"]
@@ -197,14 +208,25 @@ def test_every_crossbridge_model_round_trips_through_the_controller(
     """
     modules = split_modules["caisplit"]
     ep, mech = modules
-    ep_solver = make_ep_solver(ep, dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3))
+    ep_solver, conductivity = make_ep_solver(
+        ep,
+        dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3),
+    )
     problem, backend = make_mechanics(
         mech,
         dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1),
         quadrature_degree=2,
         backend_factory=_crossbridge_factory(model, mech),
     )
-    controller = SimulationController(problem, ep_solver, backend, modules, DT_MECH, DT_EP)
+    controller = SimulationController(
+        problem,
+        ep_solver,
+        backend,
+        modules,
+        DT_MECH,
+        DT_EP,
+        conductivity=conductivity,
+    )
     # The arrays beat captured at construction: what EP integrates with.
     ode = ep_solver.ode
     mv = ode.missing_variables

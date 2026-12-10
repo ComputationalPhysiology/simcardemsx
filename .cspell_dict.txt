@@ -211,6 +211,7 @@ hsp
 hssp
 hstack
 hyperelastic
+hypre
 icntl
 iF
 iFp
@@ -654,3 +655,7 @@ prestressing
 Biophys
 getattr
 midmyocardial
+gdim
+ncells
+ureg
+isochoric

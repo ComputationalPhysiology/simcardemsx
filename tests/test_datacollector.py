@@ -38,9 +38,17 @@ def test_time_axes_are_the_times_the_samples_were_taken(
     tmp_path,
 ):
     modules = split_modules["zetasplit"]
-    ep_solver = make_ep_solver(modules.ep, _unit_cube(1))
+    ep_solver, conductivity = make_ep_solver(modules.ep, _unit_cube(1))
     problem, backend = make_mechanics(modules.mechanics, _unit_cube(1))
-    controller = SimulationController(problem, ep_solver, backend, modules, DT_MECH, DT_EP)
+    controller = SimulationController(
+        problem,
+        ep_solver,
+        backend,
+        modules,
+        DT_MECH,
+        DT_EP,
+        conductivity=conductivity,
+    )
 
     origin = {"x": 0, "y": 0, "z": 0}
     config = {

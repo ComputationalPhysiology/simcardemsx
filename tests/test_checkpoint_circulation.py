@@ -29,6 +29,7 @@ it the whole state, the flag included, equals the uninterrupted run's.
 import dataclasses
 from pathlib import Path
 
+import numpy as np
 import pytest
 from conftest import (
     ELLIPSOID_DT_MS,
@@ -42,6 +43,7 @@ from pulse.cycle import CycleController, CycleParams, Phase
 from test_cycle_coupling import lv_cycle_params
 
 from simcardemsx.checkpoint import Checkpointer
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController
 from simcardemsx.mechanics import CirculationClock, Cycle
 
@@ -53,12 +55,13 @@ pytestmark = pytest.mark.slow
 def _circulation(modules, lv_ellipsoid, *, scheme: str, fail_at: int | None = None):
     """``(controller, problem)``: the closed loop under :class:`CirculationClock`,
     wrapped in :class:`_FailOnce` when ``fail_at`` is given."""
-    ep_solver, problem, backend = _ellipsoid_ep_mechanics(
+    ep_solver, problem, backend, conductivity = _ellipsoid_ep_mechanics(
         modules.ep,
         modules.mechanics,
         lv_ellipsoid,
         circulation=True,
         circulation_scheme=scheme,
+        vary_potential=True,
     )
     driver = CirculationClock(
         problem,
@@ -73,6 +76,7 @@ def _circulation(modules, lv_ellipsoid, *, scheme: str, fail_at: int | None = No
         modules,
         ELLIPSOID_DT_MS,
         DT_EP,
+        conductivity=conductivity,
     )
     return controller, problem
 
@@ -85,12 +89,13 @@ def _cycle_params() -> CycleParams:
 def _cycle(modules, lv_ellipsoid, *, initialize: bool):
     """``(controller, cycle)``. ``Cycle`` is passed unwrapped, so that ``components()``
     finds the cycle state. A restored run leaves ``initialize`` to the restore."""
-    ep_solver, problem, backend = _ellipsoid_ep_mechanics(
+    ep_solver, problem, backend, conductivity = _ellipsoid_ep_mechanics(
         modules.ep,
         modules.mechanics,
         lv_ellipsoid,
         circulation=False,
         cycle=True,
+        vary_potential=True,
     )
     cycle = CycleController(problem, {"ENDO": _cycle_params()}, preconditioner_lag=None)
     if initialize:
@@ -102,8 +107,16 @@ def _cycle(modules, lv_ellipsoid, *, initialize: bool):
         modules,
         ELLIPSOID_DT_MS,
         DT_EP,
+        conductivity=conductivity,
     )
     return controller, cycle
+
+
+def _d_moved(controller: SimulationController) -> bool:
+    """The conductivity's displacement is nonzero: the restore or rollback has something
+    to get wrong."""
+    assert isinstance(controller.conductivity, PulledBackConductivity)
+    return bool(np.max(np.abs(controller.conductivity.displacement.x.array)) > 0.0)
 
 
 def _steps(controller: SimulationController, n: int) -> None:
@@ -136,6 +149,7 @@ def test_restart_matches_the_uninterrupted_run_circulation_bdf2(
     _steps(b, K)
     # The BDF2 history is in use at the checkpoint, or this would be backward Euler.
     assert problem_b._circulation_steps >= 1
+    assert _d_moved(b)
     Checkpointer(b, tmp_path, physics=physics).write()
     at_checkpoint = _coupled_state(b)
 
@@ -161,6 +175,7 @@ def test_restart_matches_the_uninterrupted_run_cycle(tmp_path: Path, split_modul
 
     b, _ = _cycle(modules, lv_ellipsoid, initialize=True)
     _steps(b, K)
+    assert _d_moved(b)
     Checkpointer(b, tmp_path, physics=physics).write()
     at_checkpoint = _coupled_state(b)
 
@@ -183,6 +198,7 @@ def test_failed_step_rolls_back_under_the_circulation(split_modules, lv_ellipsoi
     modules = split_modules["zetasplit"]
     controller, _ = _circulation(modules, lv_ellipsoid, scheme="backward_euler", fail_at=2)
     controller.step()
+    assert _d_moved(controller)
     before = _coupled_state(controller)
 
     with pytest.raises(RuntimeError, match="did not converge"):

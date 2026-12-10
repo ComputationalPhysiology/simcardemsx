@@ -90,6 +90,7 @@ refusing a done run of another `--t-end` or `--dt-mech` unless `--overwrite` red
 | `--split` | `zeta` (default), `cai` or `catrpn`: the composed ToR-ORd + Land, split this way |
 | `--ep` | `monodomain` (default), `re+` or `re-`: reaction-eikonal EP with or without the monodomain PDE |
 | `--odefile` | A hand-made `.ode` file instead of `--split` |
+| `--conductivity` | `pulled_back` (default) or `reference`: the monodomain conductivity pulled back by the displacement, or the reference one, which ignores the deformation |
 | `--scheme` | `monolithic` (default), `stabilized` or `segregated` |
 | `--crossbridge` | `Land2017`, `RDQ18`, `RDQ20MF` or `Lewalle2024`; needs the Ca_i split (`--split cai` or a hand-made Ca_i `--odefile`) and `--scheme stabilized` or `segregated` |
 | `--sl-ref` | Reference sarcomere length in µm (required for `RDQ18`) |
@@ -104,6 +105,10 @@ The model of the run:
 - **EP**: beat's monodomain model on P1, with the EP half of the split. A stimulus current
   in one corner starts the action potential, and the cell model's own stimulus is switched
   off. With `--ep re+` or `--ep re-` it is beat's reaction-eikonal EP instead (below).
+  The PDE's conductivity is pulled back by the mechanics' displacement, `J F⁻¹ M F⁻ᵀ`, so
+  that diffusion follows the deformation. `--conductivity reference` keeps the reference
+  `M` instead, to look at the influence of the pull-back: run the same slab both ways and
+  compare. The choice is physics, so a restart with the other one is refused.
 - **Mechanics**: pulse's quasistatic problem, Holzapfel-Ogden and incompressible, with
   rollers on the three faces through the origin.
 - **Activation**: `GeneratedActivation` of the split's `mechanics` component, or, with

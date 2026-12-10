@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 
 from simcardemsx.checkpoint import physics_hash
+from simcardemsx.conductivity import PulledBackConductivity
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 sys.path.insert(0, str(EXAMPLES))
@@ -531,6 +532,14 @@ def test_summarise_reports_activation_time():
     assert "median_activation_ms" not in synchronous
 
 
+def test_the_pulled_back_conductivity_is_physics():
+    physics = _physics()
+    assert physics["ep"]["conductivity"] == "pulled_back"
+    without = copy.deepcopy(physics)
+    del without["ep"]["conductivity"]
+    assert physics_hash(without) != physics_hash(physics)
+
+
 def test_physics_records_the_ep_numerics():
     ep = _physics()["ep"]
     assert ep["cell_scheme"] == "rush_larsen_2"
@@ -793,7 +802,8 @@ def test_make_ep_solver_columns_follow_the_cell_type():
     type's, matched by the node's coordinates, although the cell types live on a P1 space
     built apart from the solver's."""
     module = _fake_ep_module()
-    solver = _cube_ep_solver(_cube_ep_mesh(), module)
+    solver, conductivity = _cube_ep_solver(_cube_ep_mesh(), module)
+    assert isinstance(conductivity, PulledBackConductivity)
 
     ode = solver.ode
     x = ode.v_ode.function_space.tabulate_dof_coordinates()
@@ -821,7 +831,7 @@ def test_make_ep_solver_stimulates_from_each_start():
             calls.append((time, dt, start, chi))
             return beat.stimulation.Stimulus(expr=ufl.zero(), dZ=ufl.dx(domain=ep.mesh))
 
-    solver = _cube_ep_solver(ep, _fake_ep_module(), activation=Activation(), starts_ms=(0, 1000))
+    solver, _ = _cube_ep_solver(ep, _fake_ep_module(), activation=Activation(), starts_ms=(0, 1000))
 
     assert [start for _, _, start, _ in calls] == [0, 1000]
     assert all(time is solver.pde.time for time, *_ in calls)

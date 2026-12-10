@@ -81,7 +81,7 @@ def _ode_with(ep, mesh, parameters, missing_variables) -> beat.odesolver.DolfinO
 
 def test_unsupported_ep_ode_space_raises(split_modules, make_ep_solver):
     ep, mech = split_modules["zetasplit"]
-    ode_on_dg1 = make_ep_solver(ep, _unit_cube(2), ("DG", 1)).ode
+    ode_on_dg1 = make_ep_solver(ep, _unit_cube(2), ("DG", 1))[0].ode
     with pytest.raises(NotImplementedError, match="DG1"):
         TransferPlan(resolve(ep, mech), ep, ode_on_dg1, _backend(mech, _unit_cube(1)))
 
@@ -112,7 +112,7 @@ def test_forward_interpolates_ep_values_into_the_backend_inputs(split_modules, m
     ``missing_values`` takes no ``missing_variables`` argument.
     """
     ep, mech = split_modules["catrpnsplit"]
-    ode = make_ep_solver(ep, _unit_cube(3)).ode
+    ode = make_ep_solver(ep, _unit_cube(3))[0].ode
     assert ode.missing_variables is None
     V_ep = ode.v_ode.function_space
     x_ep = V_ep.tabulate_dof_coordinates()[:, 0]
@@ -140,7 +140,7 @@ def test_backward_writes_lmbda_into_the_arrays_beat_holds(
 ):
     """λ lands in EP's own parameter array, in place: beat captured it at construction."""
     ep, mech = split_modules["catrpnsplit"]
-    ode = make_ep_solver(ep, _unit_cube(3), ode_element).ode
+    ode = make_ep_solver(ep, _unit_cube(3), ode_element)[0].ode
     parameters = ode.parameters
     before = parameters.copy()
     backend = _backend(mech, _unit_cube(1))

@@ -26,10 +26,18 @@ def _unit_cube(n: int) -> dolfinx.mesh.Mesh:
 
 def test_bare_problem_is_wrapped_in_solve(split_modules, make_ep_solver, make_mechanics):
     modules = split_modules["caisplit"]
-    ep_solver = make_ep_solver(modules.ep, _unit_cube(1))
+    ep_solver, conductivity = make_ep_solver(modules.ep, _unit_cube(1))
     problem, backend = make_mechanics(modules.mechanics, _unit_cube(1))
 
-    controller = SimulationController(problem, ep_solver, backend, modules, 1.0, 0.1)
+    controller = SimulationController(
+        problem,
+        ep_solver,
+        backend,
+        modules,
+        1.0,
+        0.1,
+        conductivity=conductivity,
+    )
 
     assert isinstance(controller.mechanics, Solve)
     assert controller.mechanics.problem is problem
@@ -61,7 +69,7 @@ def test_driver_is_passed_through_and_anything_else_refused(split_modules, make_
 
 def test_controller_advances_through_the_driver(split_modules, make_ep_solver, make_mechanics):
     modules = split_modules["caisplit"]
-    ep_solver = make_ep_solver(modules.ep, _unit_cube(1))
+    ep_solver, conductivity = make_ep_solver(modules.ep, _unit_cube(1))
     problem, backend = make_mechanics(modules.mechanics, _unit_cube(1))
 
     @dataclass
@@ -73,7 +81,15 @@ def test_controller_advances_through_the_driver(split_modules, make_ep_solver, m
             return super().advance(t_n, dt)
 
     driver = _CountingSolve(problem)
-    controller = SimulationController(driver, ep_solver, backend, modules, 1.0, 0.5)
+    controller = SimulationController(
+        driver,
+        ep_solver,
+        backend,
+        modules,
+        1.0,
+        0.5,
+        conductivity=conductivity,
+    )
 
     controller.step()
     controller.step()

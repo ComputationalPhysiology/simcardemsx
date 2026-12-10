@@ -64,7 +64,7 @@ def test_controller_calls_begin_step_advance_post_solve_in_order(
     dt)``, then ``post_solve``, for both backends. ``advance`` is recorded through a
     driver, so a controller that solved before preparing the step would fail here."""
     modules = split_modules["caisplit"]
-    ep_solver = make_ep_solver(
+    ep_solver, conductivity = make_ep_solver(
         modules.ep,
         dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3),
     )
@@ -94,6 +94,7 @@ def test_controller_calls_begin_step_advance_post_solve_in_order(
         modules,
         1.0,
         0.05,
+        conductivity=conductivity,
     )
 
     begin, post = backend.begin_step, backend.post_solve
@@ -204,11 +205,19 @@ def test_crossbridge_sends_the_stretch_to_an_ep_remainder_that_takes_it(
             quadrature_degree=degree,
         ),
     )
-    ep_solver = make_ep_solver(
+    ep_solver, conductivity = make_ep_solver(
         modules.ep,
         dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3),
     )
-    controller = SimulationController(problem, ep_solver, backend, modules, 1.0, 0.05)
+    controller = SimulationController(
+        problem,
+        ep_solver,
+        backend,
+        modules,
+        1.0,
+        0.05,
+        conductivity=conductivity,
+    )
 
     # The element is stretched by 10% along its fibres; one accepted step at dt == 0
     # (the identity) makes that the backend's stretch, then it goes back to EP.

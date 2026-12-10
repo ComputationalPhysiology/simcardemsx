@@ -80,7 +80,7 @@ def _coupled(
     lag: pulse's cycle gate on this ellipsoid needed 17 retries in isovolumic
     relaxation with a lag of 20.
     """
-    ep_solver, problem, backend = _ellipsoid_ep_mechanics(
+    ep_solver, problem, backend, conductivity = _ellipsoid_ep_mechanics(
         modules.ep,
         modules.mechanics,
         lv_ellipsoid,
@@ -97,6 +97,7 @@ def _coupled(
         modules,
         ELLIPSOID_DT_MS,
         DT_EP,
+        conductivity=conductivity,
     )
     return controller, cycle
 

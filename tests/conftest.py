@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, cast, overload
 
 from mpi4py import MPI
 
@@ -22,6 +22,7 @@ from beat.reaction_eikonal import FootCurrentODESolver
 
 from simcardemsx.backends import CrossbridgeSegregated, GeneratedActivation
 from simcardemsx.checkpoint import Checkpointable
+from simcardemsx.conductivity import PulledBackConductivity, ReferenceConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.mechanics import MechanicsDriver
 from simcardemsx.ode_model import EP_SCHEME, ODEModules, load_ode_modules
@@ -212,13 +213,39 @@ def split_modules(request, tmp_path_factory) -> dict[str, ODEModules]:
     return modules
 
 
+@overload
+def _ep_solver(
+    ep_module: ModuleType,
+    mesh: dolfinx.mesh.Mesh,
+    ode_element: tuple[str, int] = ...,
+    fun: Callable[..., Any] | None = ...,
+    conductivity: Literal["pulled_back"] = ...,
+) -> tuple[beat.SplittingSolver, PulledBackConductivity]: ...
+
+
+@overload
+def _ep_solver(
+    ep_module: ModuleType,
+    mesh: dolfinx.mesh.Mesh,
+    ode_element: tuple[str, int] = ...,
+    fun: Callable[..., Any] | None = ...,
+    *,
+    conductivity: Literal["reference"],
+) -> tuple[beat.SplittingSolver, ReferenceConductivity]: ...
+
+
 def _ep_solver(
     ep_module: ModuleType,
     mesh: dolfinx.mesh.Mesh,
     ode_element: tuple[str, int] = ("P", 1),
     fun: Callable[..., Any] | None = None,
-) -> beat.SplittingSolver:
-    """beat's monodomain splitting solver for a generated EP module, on ``mesh``.
+    conductivity: Literal["pulled_back", "reference"] = "pulled_back",
+) -> tuple[beat.SplittingSolver, PulledBackConductivity | ReferenceConductivity]:
+    """beat's monodomain splitting solver for a generated EP module, on ``mesh``, and the
+    :class:`~simcardemsx.conductivity.PulledBackConductivity` its PDE was built with
+    (``M = 0.01`` pulled back), which the controller takes as ``conductivity=``;
+    ``conductivity="reference"`` gives a
+    :class:`~simcardemsx.conductivity.ReferenceConductivity` (``M = 0.01``) instead.
 
     ``fun`` is the cell step, by default the module's own numpy ``EP_SCHEME`` step.
 
@@ -229,7 +256,12 @@ def _ep_solver(
     """
     V = dolfinx.fem.functionspace(mesh, ode_element)
     time = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
-    pde = beat.MonodomainModel(time=time, mesh=mesh, M=0.01)
+    kinds: dict[str, type[PulledBackConductivity | ReferenceConductivity]] = {
+        "pulled_back": PulledBackConductivity,
+        "reference": ReferenceConductivity,
+    }
+    conductivity_object = kinds[conductivity](mesh, 0.01)
+    pde = beat.MonodomainModel(time=time, mesh=mesh, M=conductivity_object.M)
     v_ode = dolfinx.fem.Function(V)
     num_points = v_ode.x.array.size
     states = np.tile(ep_module.init_state_values()[:, None], (1, num_points))
@@ -246,7 +278,21 @@ def _ep_solver(
         missing_variables=np.zeros((len(missing), num_points)) if missing else None,
         num_missing_variables=len(missing),
     )
-    return beat.SplittingSolver(pde=pde, ode=ode, splitting="strang")
+    return beat.SplittingSolver(pde=pde, ode=ode, splitting="strang"), conductivity_object
+
+
+def _vary_potential(ep_solver: beat.SplittingSolver) -> None:
+    """Start ``ep_solver`` from a potential that varies in space (a no-op without a PDE).
+
+    A uniform potential does not diffuse, so the diffusion matrix, and with it the
+    conductivity's pull-back, could not change the result. The cell states follow ``v``.
+    """
+    if ep_solver.pde is None:
+        return
+    cast(Any, ep_solver.pde).state.interpolate(lambda x: -80.0 + 40.0 * x[0] ** 2)
+    ode = dolfin_ode_solver(ep_solver)
+    ode.pde_to_ode()
+    ode.from_dolfin()
 
 
 def _re_ep_solver(
@@ -254,15 +300,17 @@ def _re_ep_solver(
     mesh: dolfinx.mesh.Mesh,
     mode: Literal["re+", "re-"],
     t_a: dolfinx.fem.Function | None = None,
-) -> beat.SplittingSolver:
+) -> tuple[beat.SplittingSolver, PulledBackConductivity | None]:
     """Reaction-eikonal EP: ``_ep_solver``'s set-up, no cellular stimulus, foot-current wrapped.
 
-    ``re+`` keeps the monodomain PDE; ``re-`` has none. The default activation times
-    come from an eikonal solve from the plane ``x = 0`` at t = 0.
+    ``re+`` keeps the monodomain PDE, built with a ``PulledBackConductivity`` (returned
+    with the solver); ``re-`` has none, so its conductivity is ``None``. The default
+    activation times come from an eikonal solve from the plane ``x = 0`` at t = 0.
     """
     V = dolfinx.fem.functionspace(mesh, ("P", 1))
     time = dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0))
-    pde = beat.MonodomainModel(time=time, mesh=mesh, M=0.01)
+    conductivity = PulledBackConductivity(mesh, 0.01)
+    pde = beat.MonodomainModel(time=time, mesh=mesh, M=conductivity.M)
     v_ode = dolfinx.fem.Function(V)
     num_points = v_ode.x.array.size
     states = np.tile(ep_module.init_state_values()[:, None], (1, num_points))
@@ -293,11 +341,12 @@ def _re_ep_solver(
             [Source(lambda x: np.isclose(x[0], 0.0), 0.0)],
         )
     wrapped = FootCurrentODESolver(inner, t_a)
-    return beat.SplittingSolver(
+    solver = beat.SplittingSolver(
         pde=pde if mode == "re+" else None,
         ode=wrapped,
         splitting="strang",
     )
+    return solver, (conductivity if mode == "re+" else None)
 
 
 @pytest.fixture
@@ -807,8 +856,17 @@ def _ellipsoid_ep_mechanics(
     mech_parameters: Mapping[str, float] | None = None,
     quadrature_degree: int = ELLIPSOID_QUADRATURE_DEGREE,
     circulation_scheme: str = "backward_euler",
-) -> tuple[beat.SplittingSolver, pulse.DynamicProblem, GeneratedActivation]:
+    vary_potential: bool = False,
+) -> tuple[
+    beat.SplittingSolver,
+    pulse.DynamicProblem,
+    GeneratedActivation,
+    PulledBackConductivity,
+]:
     """EP and a ``pulse.DynamicProblem`` on the same LV ellipsoid (:func:`lv_ellipsoid`).
+
+    Returns the EP solver, the problem, the backend and the PDE's conductivity (the
+    controller's ``conductivity=``).
 
     EP is :func:`_ep_solver` on the ellipsoid's mesh, so ToR-ORd's own cellular
     stimulus fires everywhere at t = 0. Mechanics: Holzapfel-Ogden (transversely
@@ -833,6 +891,9 @@ def _ellipsoid_ep_mechanics(
     ``pulse.cycle.CycleController`` to switch between constraints; the caller builds
     and initializes that controller. Newton's budget is then
     :data:`CYCLE_SNES_MAX_IT` iterations. With neither, there is no cavity at all.
+    ``vary_potential=True`` starts EP from a potential that varies in space
+    (:func:`_vary_potential`), so that the diffusion matrix matters; the default, a
+    uniform start, is what the shared gates A1, A2 and B2 use.
     ``circulation_scheme`` (``"backward_euler"`` or ``"bdf2"``) is the problem's
     ``circulation_scheme`` parameter; only a circulation reads it.
 
@@ -855,7 +916,9 @@ def _ellipsoid_ep_mechanics(
             "of the closed-loop circuit or controlled by the five-phase cycle.",
         )
     mesh = lv_ellipsoid.mesh
-    ep_solver = _ep_solver(ep_module, mesh)
+    ep_solver, conductivity = _ep_solver(ep_module, mesh)
+    if vary_potential:
+        _vary_potential(ep_solver)
 
     geometry = pulse.HeartGeometry.from_cardiac_geometries(
         lv_ellipsoid,
@@ -900,11 +963,11 @@ def _ellipsoid_ep_mechanics(
             parameters=parameters,
             cavities=[pulse.problem.Cavity(marker="ENDO", control=control)],
         )
-        return ep_solver, problem, backend
+        return ep_solver, problem, backend, conductivity
 
     if not circulation:
         problem = pulse.DynamicProblem(model=model, geometry=geometry, parameters=parameters)
-        return ep_solver, problem, backend
+        return ep_solver, problem, backend, conductivity
 
     from circulation import base, regazzoni2020
     from pulse.circulation import ChamberCoupling, GotranxCirculation, mL
@@ -944,7 +1007,7 @@ def _ellipsoid_ep_mechanics(
     ):
         states[i_LV].x.array[:] = unloaded
         states[i_LA].x.array[:] = V_LA
-    return ep_solver, problem, backend
+    return ep_solver, problem, backend, conductivity
 
 
 @dataclass
@@ -993,6 +1056,8 @@ def _coupled_state(
     """
     arrays: dict[str, np.ndarray] = {}
     metadata: dict[str, Any] = {}
+    if isinstance(controller.conductivity, PulledBackConductivity):
+        arrays["conductivity/displacement"] = controller.conductivity.displacement.x.array.copy()
     for component in [*controller.components(), *extra]:
         for name, f in component.restart_functions():
             key = f"{component.namespace}/{name}"

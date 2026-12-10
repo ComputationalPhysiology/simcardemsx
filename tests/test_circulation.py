@@ -96,7 +96,7 @@ def _total_blood_volume(problem) -> float:
     )
 
 
-def _run(modules, ep_solver, problem, backend) -> _Run:
+def _run(modules, ep_solver, problem, backend, conductivity) -> _Run:
     """Run :data:`NUM_STEPS` controller steps, the circuit clocked by
     :class:`CirculationClock` in seconds at the circuit's own beat length."""
     circuit = problem.circulation
@@ -107,7 +107,15 @@ def _run(modules, ep_solver, problem, backend) -> _Run:
         beat_phase=problem.circulation_missing["beat_phase"],
         period=ELLIPSOID_PERIOD_MS,
     )
-    controller = SimulationController(clock, ep_solver, backend, modules, ELLIPSOID_DT_MS, DT_EP)
+    controller = SimulationController(
+        clock,
+        ep_solver,
+        backend,
+        modules,
+        ELLIPSOID_DT_MS,
+        DT_EP,
+        conductivity=conductivity,
+    )
 
     total = [_total_blood_volume(problem)]
     V_LV = [float(problem.circulation_states[i_LV].x.array[0])]
@@ -123,7 +131,7 @@ def _run(modules, ep_solver, problem, backend) -> _Run:
 
 @pytest.fixture(scope="module")
 def coupled(split_modules, lv_ellipsoid):
-    """``(ep_solver, problem, backend)``: the zeta split, closed by the circuit.
+    """``(ep_solver, problem, backend, conductivity)``: the zeta split, closed by the circuit.
 
     Shared by the clock test and :func:`full_tension`. The clock test only sets the
     circuit's clock constants on it, with ``solve`` replaced, and every
@@ -206,7 +214,7 @@ def test_circulation_clock_units_and_guards(coupled, split_modules, lv_ellipsoid
     written in seconds) would be meaningless, and would leave the shared problem in
     whatever state a failed solve leaves.
     """
-    _, problem, _ = coupled
+    _, problem, _, _ = coupled
     beat_phase = problem.circulation_missing["beat_phase"]
     seen: list[tuple[float, float, float]] = []
 
@@ -246,7 +254,7 @@ def test_circulation_clock_units_and_guards(coupled, split_modules, lv_ellipsoid
         CirculationClock(problem, beat_phase=stray, period=800.0)
 
     modules = split_modules["zetasplit"]
-    _, open_problem, _ = _ellipsoid_ep_mechanics(
+    _, open_problem, _, _ = _ellipsoid_ep_mechanics(
         modules.ep,
         modules.mechanics,
         lv_ellipsoid,
@@ -273,14 +281,14 @@ def test_circuit_sees_the_backends_tension(split_modules, lv_ellipsoid, full_ten
     """A2: with the backend's tension, the LV pressure is strictly higher than without
     it, at every step where the mean tension is above :data:`TENSION_ON`."""
     modules = split_modules["zetasplit"]
-    ep_solver, problem, backend = _ellipsoid_ep_mechanics(
+    ep_solver, problem, backend, conductivity = _ellipsoid_ep_mechanics(
         modules.ep,
         modules.mechanics,
         lv_ellipsoid,
         circulation=True,
         tension_scale=dolfinx.fem.Constant(lv_ellipsoid.mesh, 0.0),
     )
-    no_tension = _run(modules, ep_solver, problem, backend)
+    no_tension = _run(modules, ep_solver, problem, backend, conductivity)
 
     active = full_tension.tension > TENSION_ON
     assert active.any(), full_tension.tension

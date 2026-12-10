@@ -199,6 +199,7 @@ from pulse.cycle import CycleController, Phase
 
 from simcardemsx.backends import GeneratedActivation
 from simcardemsx.checkpoint import Checkpointer, write_json
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.mechanics import Cycle
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
@@ -541,6 +542,7 @@ def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
             "activation": activation_settings(ep_mode),
             "cell_scheme": EP_SCHEME,
             "splitting": EP_SPLITTING,
+            "conductivity": "pulled_back",
             "conductivities": {
                 "name": "Niederer",
                 "units": "SI base units (S/m, 1/m)",
@@ -875,8 +877,13 @@ def make_ep_solver(
     ep_land: dict[str, float],
     ep: str = "re+",
     t_a: dolfinx.fem.Function | None = None,
-) -> beat.SplittingSolver:
-    """beat's monodomain on the case's mesh, P1, no PDE stimulus (run script, lines 201-258).
+) -> tuple[beat.SplittingSolver, PulledBackConductivity | None]:
+    """beat's monodomain on the case's mesh, P1, no PDE stimulus (run script, lines 201-258),
+    and its conductivity.
+
+    The PDE is built with the conductivity pulled back by the mechanics' displacement
+    (:class:`~simcardemsx.conductivity.PulledBackConductivity`), which the controller
+    updates; ``re-`` has no PDE, so its conductivity is ``None``.
 
     States, missing variables (the contraction states EP reads) and parameters have one
     column per P1 dof: each dof starts from its cell type's steady state, and has its
@@ -932,10 +939,11 @@ def make_ep_solver(
     conductivities = beat.conductivities.default_conductivities("Niederer")
     M = beat.conductivities.define_conductivity_tensor(f0=case.f0, **conductivities)
     C_m: float = (C_M_UF_PER_CM2 * beat.units.ureg("uF/cm**2")).to("uF/m**2").magnitude
+    conductivity = PulledBackConductivity(mesh, M) if ep != "re-" else None
     pde = beat.MonodomainModel(
         time=dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0)),
         mesh=mesh,
-        M=M,
+        M=conductivity.M if conductivity is not None else M,
         I_s=None,
         C_m=C_m,
     )
@@ -951,14 +959,15 @@ def make_ep_solver(
         num_missing_variables=missing.shape[0],
     )
     if ep == "lat-stimulus":
-        return beat.SplittingSolver(pde=pde, ode=ode, splitting=EP_SPLITTING)
+        return beat.SplittingSolver(pde=pde, ode=ode, splitting=EP_SPLITTING), conductivity
     assert t_a is not None
     foot_ode = FootCurrentODESolver(ode, t_a, foot=FOOT, period=PCL_MS)
-    return beat.SplittingSolver(
+    solver = beat.SplittingSolver(
         pde=pde if ep == "re+" else None,
         ode=foot_ode,
         splitting=EP_SPLITTING,
     )
+    return solver, conductivity
 
 
 # ---------------------------------------------------------------------------
@@ -1234,14 +1243,30 @@ def main(argv: list[str] | None = None) -> None:
             f"Durrer activation over the myocardium: t_a {t_a_min:.1f} to {t_a_max:.1f} ms, "
             f"total {total_activation_ms:.1f} ms",
         )
-    ep_solver = make_ep_solver(case, modules.ep, placed["ep"], args.ep_mode, t_a)
+    ep_solver, conductivity = make_ep_solver(case, modules.ep, placed["ep"], args.ep_mode, t_a)
     # Cycle(cycle) itself, not wrapped: the controller then checkpoints the cycle too.
-    controller = SimulationController(Cycle(cycle), ep_solver, backend, modules, DT_MECH, DT_EP)
+    controller = SimulationController(
+        Cycle(cycle),
+        ep_solver,
+        backend,
+        modules,
+        DT_MECH,
+        DT_EP,
+        conductivity=conductivity,
+    )
 
     timings = {"ep_ode_s": 0.0, "ep_pde_s": 0.0}
     ep_solver.ode.step = accumulate_time(ep_solver.ode.step, timings, "ep_ode_s")  # type: ignore[method-assign]
     if ep_solver.pde is not None:  # re- has none: ep_pde_s stays 0
         ep_solver.pde.step = accumulate_time(ep_solver.pde.step, timings, "ep_pde_s")  # type: ignore[method-assign]
+        # The PDE matrix follows the displacement: its reassembly each mechanics step
+        # (the conductivity's update, after the solve) is PDE time too.
+        assert controller.conductivity is not None
+        controller.conductivity.update = accumulate_time(  # type: ignore[method-assign]
+            controller.conductivity.update,
+            timings,
+            "ep_pde_s",
+        )
     solves = SolveLog(problem)
 
     # ---------------------------------------------------------
@@ -1343,6 +1368,10 @@ def main(argv: list[str] | None = None) -> None:
             max_solves=SETTLE_MAX_SOLVES,
         )
         controller.plan.backward()
+        # The settling moved u outside step(), and the controller pulled the conductivity
+        # back only at construction, when u was 0: bring it to the settled displacement.
+        if controller.conductivity is not None:
+            controller.conductivity.update()
         cycle.initialize(0.0)
     unloaded = {c: cycle.cycles[c].phase for c in CHAMBERS}
 

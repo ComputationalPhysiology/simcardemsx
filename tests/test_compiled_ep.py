@@ -203,7 +203,7 @@ def test_controller_with_compiled_ep_matches_numpy(
     modules = split_modules["zetasplit"]
 
     def run(fun):
-        ep_solver = make_ep_solver(
+        ep_solver, conductivity = make_ep_solver(
             modules.ep,
             dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3),
             fun=fun,
@@ -214,7 +214,15 @@ def test_controller_with_compiled_ep_matches_numpy(
             quadrature_degree=2,
             scheme="monolithic",
         )
-        controller = SimulationController(problem, ep_solver, backend, modules, 1.0, DT)
+        controller = SimulationController(
+            problem,
+            ep_solver,
+            backend,
+            modules,
+            1.0,
+            DT,
+            conductivity=conductivity,
+        )
         for _ in range(5):
             controller.step()
         ode = ep_solver.ode

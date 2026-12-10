@@ -27,7 +27,7 @@ from mpi4py import MPI
 import dolfinx
 import numpy as np
 import pytest
-from conftest import _assert_same_state, _coupled_state, _FailOnce
+from conftest import _assert_same_state, _coupled_state, _FailOnce, _vary_potential
 
 from simcardemsx.checkpoint import (
     CycleState,
@@ -76,9 +76,9 @@ def _controller(
     is reaction-eikonal, built by ``make_re_ep_solver``."""
     modules = split_modules[SPLIT]
     if ep == "monodomain":
-        ep_solver = make_ep_solver(modules.ep, _unit_cube(3))
+        ep_solver, conductivity = make_ep_solver(modules.ep, _unit_cube(3))
     else:
-        ep_solver = make_re_ep_solver(modules.ep, _unit_cube(3), ep)
+        ep_solver, conductivity = make_re_ep_solver(modules.ep, _unit_cube(3), ep)
     problem, backend = make_mechanics(
         modules.mechanics,
         _unit_cube(1),
@@ -86,7 +86,16 @@ def _controller(
         scheme=scheme,
     )
     mechanics = problem if driver is None else driver(problem)
-    return SimulationController(mechanics, ep_solver, backend, modules, dt_mech, DT_EP)
+    _vary_potential(ep_solver)
+    return SimulationController(
+        mechanics,
+        ep_solver,
+        backend,
+        modules,
+        dt_mech,
+        DT_EP,
+        conductivity=conductivity,
+    )
 
 
 def _changed(a, b) -> set[str]:
@@ -168,13 +177,17 @@ def test_failed_step_rolls_everything_back_and_a_retry_matches(
     )
     controller.step()
     before = _coupled_state(controller)
+    d_before = controller.conductivity.displacement.x.array.copy()
+    assert np.max(np.abs(d_before)) > 0.0  # d has moved
 
     with pytest.raises(RuntimeError, match="did not converge"):
         controller.step()
 
-    # The failed step's solve did move u; the rollback undid it, and everything else.
+    # The failed step's solve did move u; the rollback undid it, and everything else,
+    # the conductivity's displacement included (Review Focus 3).
     assert not np.array_equal(inner[0].u_after[-1], before[0]["mechanics/mechanics_u"])
     _assert_same_state(_coupled_state(controller), before)
+    np.testing.assert_array_equal(controller.conductivity.displacement.x.array, d_before)
     assert controller.t == 1.0
     assert controller.t_failed == 2.0
 
@@ -186,6 +199,33 @@ def test_failed_step_rolls_everything_back_and_a_retry_matches(
     for _ in range(3):
         uninterrupted.step()
     _assert_same_state(_coupled_state(controller), _coupled_state(uninterrupted))
+
+
+def test_snapshot_restore_order_control(split_modules, make_ep_solver, make_mechanics):
+    """Review Focus 2: ``components()`` lists the conductivity after ``MechanicsState``.
+    A snapshot is put back component by component, so with the conductivity first it
+    reassembles from the ``u`` of the step being undone and keeps that displacement. This
+    shows that the order matters, and that the harness can see it."""
+    controller = _controller(split_modules, make_ep_solver, make_mechanics)
+    components = controller.components()
+    assert components[3] is controller.conductivity
+    reordered = [
+        controller.conductivity,
+        *(x for x in components if x is not controller.conductivity),
+    ]
+    controller.step()
+    snapshot = take_snapshot(components)
+    snapshot_reordered = take_snapshot(reordered)
+    d_saved = controller.conductivity.displacement.x.array.copy()
+    controller.step()
+    assert not np.array_equal(controller.conductivity.displacement.x.array, d_saved)
+
+    restore_snapshot(components, snapshot)
+    np.testing.assert_array_equal(controller.conductivity.displacement.x.array, d_saved)
+
+    controller.step()
+    restore_snapshot(reordered, snapshot_reordered)
+    assert not np.array_equal(controller.conductivity.displacement.x.array, d_saved)
 
 
 def test_failed_step_rolls_back_under_reaction_eikonal(
@@ -435,12 +475,14 @@ def test_components_and_controller_metadata(split_modules, make_ep_solver, make_
         "ep",
         "transfer",
         "mechanics",
+        "conductivity",
         "activation",
         "simcardemsx",
     ]
     assert components[1] is controller.plan
-    assert components[3] is controller.backend
-    assert components[4] is controller
+    assert components[3] is controller.conductivity
+    assert components[4] is controller.backend
+    assert components[5] is controller
     assert [name for name, _ in components[0].restart_functions()] == [
         "v",
         *(f"state_{name}" for name in names),
@@ -477,11 +519,12 @@ def test_components_and_controller_metadata(split_modules, make_ep_solver, make_
         "ep",
         "transfer",
         "mechanics",
+        "conductivity",
         "cycle",
         "activation",
         "simcardemsx",
     ]
-    state = components[3]
+    state = components[4]
     assert isinstance(state, CycleState)
     assert state.restart_functions() == []
     assert state.restart_metadata() == {"initialized": True}

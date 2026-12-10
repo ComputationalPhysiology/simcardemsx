@@ -65,6 +65,7 @@ import cardiac_geometries
 import cardiac_geometries.geometry
 from simcardemsx.backends import CrossbridgeSegregated, GeneratedActivation
 from simcardemsx.checkpoint import Checkpointer
+from simcardemsx.conductivity import Conductivity, PulledBackConductivity, ReferenceConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
@@ -85,6 +86,12 @@ from scheme_comparison.record import Recorder  # noqa: E402
 logger = logging.getLogger(__name__)
 DEFAULT_SPLIT = "zeta"
 EP_MODES = ("monodomain", "re+", "re-")
+#: --conductivity: the monodomain conductivity pulled back by the displacement, or the
+#: reference one, which ignores the deformation (for looking at the pull-back's influence).
+CONDUCTIVITIES: dict[str, type[Conductivity]] = {
+    "pulled_back": PulledBackConductivity,
+    "reference": ReferenceConductivity,
+}
 SCHEMES = ("monolithic", "segregated", "stabilized")
 CROSSBRIDGE_MODELS = ("Land2017", "RDQ18", "RDQ20MF", "Lewalle2024")
 T_END = 400.0  # ms
@@ -168,7 +175,7 @@ def material_parameters() -> dict[str, Any]:
     return parameters
 
 
-def model_settings(split: str | None = None) -> dict[str, Any]:
+def model_settings(split: str | None = None, conductivity: str = "pulled_back") -> dict[str, Any]:
     """The model as the run reads it, as plain values: the time step of EP, the slab,
     EP's ODE space, conductivities, chi, C_m and stimulus, and the mechanics' spaces,
     compressibility, material (in base units: Pa) and boundary conditions.
@@ -186,6 +193,7 @@ def model_settings(split: str | None = None) -> dict[str, Any]:
             "ode_parameters": {"i_Stim_Amplitude": 0.0},
             "cell_scheme": EP_SCHEME,
             "splitting": "strang",
+            "conductivity": conductivity,
             "chi_per_mm": 140.0,
             "C_m_uF_per_mm2": 0.01,
             "conductivities_S_per_m": {
@@ -361,6 +369,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "ms, a whole multiple of --dt-mech (default: --dt-mech).",
     )
     parser.add_argument(
+        "--conductivity",
+        choices=tuple(CONDUCTIVITIES),
+        default="pulled_back",
+        help="The monodomain conductivity: pulled back by the mechanics displacement "
+        "(default), or the reference one, which ignores the deformation, to look at the "
+        "pull-back's influence. The choice is physics; re- has no PDE and uses neither.",
+    )
+    parser.add_argument(
         "--save-every-ep",
         type=float,
         default=1.0,
@@ -432,7 +448,7 @@ def settings(args: argparse.Namespace) -> dict[str, Any]:
         "name": odefile.name,
         "sha256": hashlib.sha256(odefile.read_bytes()).hexdigest(),
     }
-    return {**arguments, **model_settings(args.split)}
+    return {**arguments, **model_settings(args.split, args.conductivity)}
 
 
 def physics(args: argparse.Namespace) -> dict[str, Any]:
@@ -519,8 +535,14 @@ def make_ep_solver(
     run_settings: Mapping[str, Any],
     ep: str,
     stim_tags,
-) -> beat.SplittingSolver:
-    """EP on ``ep_geo``, from ``run_settings`` (:func:`model_settings`).
+) -> tuple[beat.SplittingSolver, Conductivity | None]:
+    """EP on ``ep_geo``, from ``run_settings`` (:func:`model_settings`), and its conductivity.
+
+    The PDE is built with the conductivity pulled back by the mechanics' displacement
+    (:class:`~simcardemsx.conductivity.PulledBackConductivity`), which the controller
+    updates, or, when ``run_settings["ep"]["conductivity"]`` is ``"reference"``, with the
+    reference one (:class:`~simcardemsx.conductivity.ReferenceConductivity`); ``re-`` has
+    no PDE, so its conductivity is ``None``.
 
     ``monodomain``: beat's monodomain splitting solver, the cells activated by the PDE
     stimulus on the cells tagged ``STIM_MARKER`` in ``stim_tags``. ``re+`` and ``re-``:
@@ -565,6 +587,9 @@ def make_ep_solver(
         g_et=sigma["sigma_et"] * beat.units.ureg("S/m"),
     )
 
+    kind = CONDUCTIVITIES[ep_settings["conductivity"]]
+    conductivity = kind(ep_mesh, M) if ep != "re-" else None
+
     time_ep = dolfinx.fem.Constant(ep_mesh, 0.0)
 
     stimulus = ep_settings["stimulus"]
@@ -585,7 +610,7 @@ def make_ep_solver(
     pde = beat.MonodomainModel(
         time=time_ep,
         mesh=ep_mesh,
-        M=M,
+        M=conductivity.M if conductivity is not None else M,
         I_s=I_s,
         C_m=C_m.to(f"uF/{mesh_unit}**2").magnitude,
         dx=ep_geo.dx,
@@ -618,7 +643,8 @@ def make_ep_solver(
     )
 
     if ep == "monodomain":
-        return beat.SplittingSolver(pde=pde, ode=ode, splitting=ep_settings["splitting"])
+        solver = beat.SplittingSolver(pde=pde, ode=ode, splitting=ep_settings["splitting"])
+        return solver, conductivity
 
     eikonal = ep_settings["eikonal"]
     cvs = eikonal["cv_mm_per_ms"]
@@ -636,11 +662,12 @@ def make_ep_solver(
         mesh_unit=mesh_unit,
     )
     foot_ode = FootCurrentODESolver(ode, t_a, foot=ExponentialFoot(**eikonal["foot"]))
-    return beat.SplittingSolver(
+    solver = beat.SplittingSolver(
         pde=pde if ep == "re+" else None,
         ode=foot_ode,
         splitting=ep_settings["splitting"],
     )
+    return solver, conductivity
 
 
 def main(argv: list[str] | None = None):
@@ -715,7 +742,13 @@ def main(argv: list[str] | None = None):
     # ---------------------------------------------------------
     # 3. Setup EP Solver (fenicsx-beat)
     # ---------------------------------------------------------
-    ep_solver = make_ep_solver(ep_module, ep_geo, run_settings, args.ep_mode, stim_tags)
+    ep_solver, conductivity = make_ep_solver(
+        ep_module,
+        ep_geo,
+        run_settings,
+        args.ep_mode,
+        stim_tags,
+    )
     ode = dolfin_ode_solver(ep_solver)
 
     # ---------------------------------------------------------
@@ -830,6 +863,7 @@ def main(argv: list[str] | None = None):
         ode_modules=modules,
         dt_mech=dt_mech,
         dt_ep=run_settings["dt_ep"],
+        conductivity=conductivity,
     )
 
     if not args.restart and isinstance(backend, GeneratedActivation):
@@ -878,6 +912,14 @@ def main(argv: list[str] | None = None):
     ep_solver.ode.step = accumulate_time(ep_solver.ode.step, timings, "ep_ode_s")  # type: ignore[method-assign]
     if ep_solver.pde is not None:  # none under --ep re-, whose ep_pde_s stays 0
         ep_solver.pde.step = accumulate_time(ep_solver.pde.step, timings, "ep_pde_s")  # type: ignore[method-assign]
+        # The PDE matrix follows the displacement: its reassembly each mechanics step
+        # (the conductivity's update, after the solve) is PDE time too.
+        assert controller.conductivity is not None
+        controller.conductivity.update = accumulate_time(  # type: ignore[method-assign]
+            controller.conductivity.update,
+            timings,
+            "ep_pde_s",
+        )
     problem.solve = accumulate_time(problem.solve, timings, "mech_s")  # type: ignore[method-assign]
 
     # results.h5's fields. EP's are P1 copies of rows of the ODE's state array, refreshed

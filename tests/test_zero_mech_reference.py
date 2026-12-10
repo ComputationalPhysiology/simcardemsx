@@ -206,12 +206,23 @@ def test_coupled_loop_equals_its_zero_mech_twin(
     ep = modules.ep
     i_v, i_cai = ep.state_index("v"), ep.state_index("cai")
 
-    ep_solver = make_ep_solver(ep, dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3))
+    ep_solver, conductivity = make_ep_solver(
+        ep,
+        dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3),
+    )
     problem, backend = _mechanics(
         modules.mechanics,
         dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1),
     )
-    controller = SimulationController(problem, ep_solver, backend, modules, DT_MECH, DT_EP)
+    controller = SimulationController(
+        problem,
+        ep_solver,
+        backend,
+        modules,
+        DT_MECH,
+        DT_EP,
+        conductivity=conductivity,
+    )
     fem: dict[str, list[float]] = {"lmbda": [], "v": [], "cai": [], "Ta": []}
     spread = 0.0
     for _ in range(NUM_STEPS):

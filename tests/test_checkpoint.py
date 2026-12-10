@@ -40,8 +40,14 @@ from mpi4py import MPI
 
 import dolfinx
 import io4dolfinx
+import numpy as np
 import pytest
-from conftest import _assert_same_state, _coupled_state, _crossbridge_factory
+from conftest import (
+    _assert_same_state,
+    _coupled_state,
+    _crossbridge_factory,
+    _vary_potential,
+)
 
 from simcardemsx import checkpoint
 from simcardemsx.checkpoint import (
@@ -53,6 +59,7 @@ from simcardemsx.checkpoint import (
     physics_hash,
     write_json,
 )
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController
 
 DT_EP = 0.05
@@ -119,10 +126,19 @@ def build(
                 ),
             )
         if ep == "monodomain":
-            ep_solver = make_ep_solver(modules.ep, ep_mesh)
+            ep_solver, conductivity = make_ep_solver(modules.ep, ep_mesh)
         else:
-            ep_solver = make_re_ep_solver(modules.ep, ep_mesh, ep)
-        return SimulationController(problem, ep_solver, backend, modules, dt_mech, DT_EP)
+            ep_solver, conductivity = make_re_ep_solver(modules.ep, ep_mesh, ep)
+        _vary_potential(ep_solver)
+        return SimulationController(
+            problem,
+            ep_solver,
+            backend,
+            modules,
+            dt_mech,
+            DT_EP,
+            conductivity=conductivity,
+        )
 
     return build
 
@@ -171,6 +187,10 @@ def _restart_matches_the_uninterrupted_run(
     b = _steps(build(), k)
     Checkpointer(b, folder, physics=physics).write()
     at_checkpoint = _coupled_state(b)
+    if k > 0 and b.conductivity is not None:
+        # d has moved, so the restore has something to get wrong (R-E- has no PDE).
+        assert isinstance(b.conductivity, PulledBackConductivity)
+        assert np.max(np.abs(b.conductivity.displacement.x.array)) > 0.0
 
     c = build()
     checkpointer = Checkpointer(c, folder, physics=physics)
@@ -179,6 +199,27 @@ def _restart_matches_the_uninterrupted_run(
     assert len(checkpointer.history) == 2
 
     _steps(c, N - k)
+    _assert_same_state(_coupled_state(a), _coupled_state(c))
+
+
+def test_a_disk_restore_does_not_depend_on_the_conductivity_place(tmp_path, build):
+    """Unlike a snapshot's restore (``test_rollback.py``'s order control), a checkpoint's
+    reads every Function before any component's ``load_restart``, so ``u`` is back when
+    the conductivity updates, wherever it is listed: R1 cannot see the order, and this
+    test records that, so that nobody takes R1 for the guard of ``components()``'s."""
+    a = _steps(build(), N)
+
+    b = _steps(build(), K)
+    Checkpointer(b, tmp_path, physics=P).write()
+    assert np.max(np.abs(b.conductivity.displacement.x.array)) > 0.0
+
+    c = build()
+    components = c.components()
+    assert components[3] is c.conductivity
+    reordered = [c.conductivity, *(x for x in components if x is not c.conductivity)]
+    c.components = lambda: reordered  # type: ignore[method-assign]
+    assert Checkpointer(c, tmp_path, physics=P).restore() == K * DT_MECH
+    _steps(c, N - K)
     _assert_same_state(_coupled_state(a), _coupled_state(c))
 
 
@@ -295,6 +336,21 @@ def test_restore_refuses_another_physics_hash(tmp_path, build):
     with pytest.raises(ValueError, match="physics"):
         check_restart(tmp_path, {**P, "scheme": "segregated"})
     check_restart(tmp_path, dict(reversed(P.items())))
+
+
+def test_restore_refuses_another_kind_of_conductivity_and_undoes_it(tmp_path, build):
+    """The conductivity's ``load_restart`` refuses metadata of another kind, after the
+    reads have begun: every component, ``conductivity.displacement`` included, is put
+    back as it was before the restore."""
+    b = _steps(build(), 2)
+    Checkpointer(b, tmp_path, physics=P).write()
+    meta = json.loads((tmp_path / RESTART_META).read_text())
+    meta["conductivity"] = {"kind": "reference"}
+    (tmp_path / RESTART_META).write_text(json.dumps(meta))
+
+    c = _steps(build(), 1)  # a state unlike the checkpoint's, with d moved
+    assert np.max(np.abs(c.conductivity.displacement.x.array)) > 0.0
+    _refused(c, Checkpointer(c, tmp_path, physics=P).restore, ValueError, "pulled-back")
 
 
 def test_restore_refuses_other_function_names(tmp_path, build):

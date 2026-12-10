@@ -36,14 +36,25 @@ def test_values_return_to_ep_through_the_controller(
 ):
     modules = split_modules[split]
     ep, mech = modules
-    ep_solver = make_ep_solver(ep, dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3))
+    ep_solver, conductivity = make_ep_solver(
+        ep,
+        dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3),
+    )
     problem, backend = make_mechanics(
         mech,
         dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1),
         quadrature_degree=2,
         scheme=scheme,
     )
-    controller = SimulationController(problem, ep_solver, backend, modules, DT_MECH, DT_EP)
+    controller = SimulationController(
+        problem,
+        ep_solver,
+        backend,
+        modules,
+        DT_MECH,
+        DT_EP,
+        conductivity=conductivity,
+    )
     # The arrays beat captured at construction: what EP integrates with.
     ode = ep_solver.ode
     mv = ode.missing_variables
@@ -84,7 +95,7 @@ def test_values_cross_back_after_the_step_is_accepted(
     outputs start from.
     """
     modules = split_modules[split]
-    ep_solver = make_ep_solver(
+    ep_solver, conductivity = make_ep_solver(
         modules.ep,
         dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 3, 3, 3),
     )
@@ -94,7 +105,15 @@ def test_values_cross_back_after_the_step_is_accepted(
         quadrature_degree=2,
         scheme=scheme,
     )
-    controller = SimulationController(problem, ep_solver, backend, modules, DT_MECH, DT_EP)
+    controller = SimulationController(
+        problem,
+        ep_solver,
+        backend,
+        modules,
+        DT_MECH,
+        DT_EP,
+        conductivity=conductivity,
+    )
     ode = ep_solver.ode
 
     controller.step()

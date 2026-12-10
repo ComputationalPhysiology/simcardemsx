@@ -504,6 +504,7 @@ def mechanics(mech_module, calibration):
 
 # %%
 def run_coupled(modules, calibration):
+    # R-E− has no PDE, so there is no conductivity to pull back by the deformation.
     ep = ep_solver(modules.ep, calibration)
     backend, problem = mechanics(modules.mechanics, calibration)
     controller = SimulationController(

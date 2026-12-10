@@ -588,6 +588,46 @@ def test_physics_records_the_ep_numerics():
     assert "theta" not in ep
 
 
+def test_the_pulled_back_conductivity_is_physics():
+    """The key is in the physics, and removing it moves the hash, so a checkpoint from
+    before the pulled-back conductivity is refused."""
+    import copy
+
+    from simcardemsx.checkpoint import physics_hash
+
+    slab = _import("main")
+    physics = slab.physics(slab.parse_args(["--odefile", str(_odefile())]))
+    assert physics["ep"]["conductivity"] == "pulled_back"
+    without = copy.deepcopy(physics)
+    del without["ep"]["conductivity"]
+    assert physics_hash(without) != physics_hash(physics)
+
+
+def test_the_conductivity_option_is_physics():
+    """``--conductivity reference`` moves the hash and is recorded under ``ep``, where the
+    run reads it; the default is the pulled-back conductivity."""
+    from simcardemsx.checkpoint import physics_hash
+
+    slab = _import("main")
+    BASE = ["--odefile", str(_odefile())]
+    default = slab.physics(slab.parse_args(BASE))
+    explicit = slab.physics(slab.parse_args([*BASE, "--conductivity", "pulled_back"]))
+    reference = slab.physics(slab.parse_args([*BASE, "--conductivity", "reference"]))
+    assert physics_hash(explicit) == physics_hash(default)
+    assert physics_hash(reference) != physics_hash(default)
+    assert reference["ep"]["conductivity"] == "reference"
+
+
+@pytest.mark.slow
+def test_slab_runs_with_the_reference_conductivity(tmp_path):
+    result = _run_slab("--conductivity", "reference", "--t-end", "2", output_dir=tmp_path / "o")
+    assert result.returncode == 0, result.stderr[-3000:]
+    run = json.loads((tmp_path / "o" / "run.json").read_text())
+    assert run["reached_t_end"]
+    restart = json.loads((tmp_path / "o" / "restart.json").read_text())
+    assert restart["conductivity"]["kind"] == "reference"
+
+
 def test_split_and_odefile_are_exclusive():
     slab = _import("main")
     with pytest.raises(SystemExit):

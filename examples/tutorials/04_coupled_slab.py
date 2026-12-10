@@ -52,6 +52,7 @@ import numpy as np
 import pulse
 
 from simcardemsx.backends import GeneratedActivation
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.transfer_plan import resolve
@@ -118,10 +119,22 @@ I_s = beat.stimulation.define_stimulus(
     start=0.0,
     duration=2.0,
 )
+
+# %% [markdown]
+# EP runs on the reference slab while the tissue deforms, so the conductivity it sees is
+# pulled back by the mechanics' displacement $\mathbf{d}$,
+# $J\,\mathbf{F}^{-1}\mathbf{M}\,\mathbf{F}^{-T}$ with $\mathbf{F} = \mathbf{I} + \nabla\mathbf{d}$
+# and $J = \det\mathbf{F}$ (Regazzoni et al., Part I, Eq. 3). $\mathbf{M}$ stays on the
+# reference fibres. `PulledBackConductivity` holds that tensor as a UFL expression of a P1
+# displacement on the EP mesh, and the controller updates the PDE's matrix after every
+# mechanics step.
+
+# %%
+conductivity = PulledBackConductivity(mesh, M)
 pde = beat.MonodomainModel(
     time=time_ep,
     mesh=mesh,
-    M=M,
+    M=conductivity.M,
     I_s=I_s,
     C_m=C_m.to("uF/mm**2").magnitude,
 )
@@ -232,6 +245,7 @@ controller = SimulationController(
     ode_modules=modules,
     dt_mech=DT_MECH,
     dt_ep=DT_EP,
+    conductivity=conductivity,
 )
 crossings = resolve(modules.ep, backend)
 print("EP → mechanics:", crossings.forward)

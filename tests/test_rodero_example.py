@@ -7,6 +7,7 @@ contents, so a small fake case directory with the same layout stands in for it, 
 refusals are checked with the builders replaced by ones that fail if called.
 """
 
+import copy
 import dataclasses
 import importlib
 import json
@@ -22,6 +23,7 @@ import numpy as np
 import pytest
 
 from simcardemsx.checkpoint import physics_hash
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.results import CsvLog
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
@@ -655,17 +657,20 @@ def test_re_takes_the_given_activation_time(split_modules):
     for mode in ("re+", "re-"):
         with pytest.raises(ValueError, match="t_a"):
             rodero.make_ep_solver(case, ep_module, {}, mode)
-    solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=t_a)
+    solver, no_conductivity = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=t_a)
     assert isinstance(solver.ode, FootCurrentODESolver)
     assert solver.pde is None
+    assert no_conductivity is None
     np.testing.assert_array_equal(solver.ode._t_a, 100.0 + lat)
     ode = dolfin_ode_solver(solver)
     row = ode.parameters[ep_module.parameter_index("i_Stim_Amplitude")]
     assert np.all(row == 0.0)
     # re+ keeps the PDE; lat-stimulus is the plain monodomain solver, with its stimulus
-    with_pde = rodero.make_ep_solver(case, ep_module, {}, "re+", t_a=t_a)
+    with_pde, with_conductivity = rodero.make_ep_solver(case, ep_module, {}, "re+", t_a=t_a)
     assert with_pde.pde is not None
-    plain = rodero.make_ep_solver(case, ep_module, {}, "lat-stimulus")
+    assert isinstance(with_conductivity, PulledBackConductivity)
+    plain, plain_conductivity = rodero.make_ep_solver(case, ep_module, {}, "lat-stimulus")
+    assert isinstance(plain_conductivity, PulledBackConductivity)
     assert not isinstance(plain.ode, FootCurrentODESolver)
     amplitude = plain.ode.parameters[ep_module.parameter_index("i_Stim_Amplitude")]
     assert np.all(amplitude != 0.0)
@@ -681,7 +686,7 @@ def test_re_fires_again_after_one_period(split_modules):
     """Review Focus 5: with ``period=PCL_MS`` the foot current fires again 800 ms later."""
     ep_module = split_modules["zetasplit"].ep
     case = _tiny_case(ep_module, np.full(8, 10.0))
-    solver = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=_p1(case, np.full(8, 10.0)))
+    solver, _ = rodero.make_ep_solver(case, ep_module, {}, "re-", t_a=_p1(case, np.full(8, 10.0)))
     ode = solver.ode.ode
     v_index = ep_module.state_index("v")
     dt, t, rises = 0.05, 0.0, []
@@ -696,6 +701,14 @@ def test_re_fires_again_after_one_period(split_modules):
     assert len(rises) == 2, rises
     assert abs(rises[0] - 10.0) < 5.0
     assert abs(rises[1] - rises[0] - case_module.PCL_MS) < 2.0
+
+
+def test_the_pulled_back_conductivity_is_physics(fake_case):
+    physics = _physics(fake_case)
+    assert physics["ep"]["conductivity"] == "pulled_back"
+    without = copy.deepcopy(physics)
+    del without["ep"]["conductivity"]
+    assert physics_hash(without) != physics_hash(physics)
 
 
 def test_physics_records_the_ep_numerics(fake_case):

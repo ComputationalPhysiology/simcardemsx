@@ -90,6 +90,7 @@ from trame_vtk.tools.vtksz2html import write_html
 
 from simcardemsx.averaging import make_averager
 from simcardemsx.backends import GeneratedActivation
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.transfer_plan import resolve
@@ -266,6 +267,12 @@ def slab(dx):
 # the stimulus is the benchmark's, 50 000 µA/cm³ for 2 ms in the tagged cells. For R-E,
 # beat's `FootCurrentODESolver` wraps the ODE solver and adds the foot current at each
 # node's $t_a$, and the PDE is kept without a stimulus (R-E+) or dropped (R-E−).
+#
+# Coupled to mechanics, the PDE sees the conductivity pulled back by the displacement
+# $\mathbf{d}$, $J\,\mathbf{F}^{-1}\mathbf{M}\,\mathbf{F}^{-T}$ with
+# $\mathbf{F} = \mathbf{I} + \nabla\mathbf{d}$ and $J = \det\mathbf{F}$, which
+# `PulledBackConductivity` holds and the controller updates every step. R-E− has no PDE,
+# hence no conductivity.
 
 
 # %%
@@ -286,10 +293,15 @@ def ep_solver(mode, geo, tags, t_a=None, solver_type="direct"):
             start=0.0,
             duration=2.0,
         )
+    # Pulled-back conductivity (see the cell above); R-E− has no PDE, hence none.
+    conductivity = PulledBackConductivity(
+        mesh,
+        beat.conductivities.define_conductivity_tensor(f0=geo.f0, **conductivities),
+    )
     pde = beat.MonodomainModel(
         time=time_ep,
         mesh=mesh,
-        M=beat.conductivities.define_conductivity_tensor(f0=geo.f0, **conductivities),
+        M=conductivity.M,
         I_s=I_s,
         C_m=C_m.to("uF/mm**2").magnitude,
         params=beat.MonodomainModel.default_parameters(solver_type),
@@ -306,9 +318,10 @@ def ep_solver(mode, geo, tags, t_a=None, solver_type="direct"):
         v_index=iV,
     )
     if mode == "monodomain":
-        return beat.SplittingSolver(pde=pde, ode=ode, splitting="strang")
+        return beat.SplittingSolver(pde=pde, ode=ode, splitting="strang"), conductivity
     foot = FootCurrentODESolver(ode, t_a, ExponentialFoot())
-    return beat.SplittingSolver(pde=pde if mode == "re+" else None, ode=foot, splitting="strang")
+    solver = beat.SplittingSolver(pde=pde if mode == "re+" else None, ode=foot, splitting="strang")
+    return solver, (conductivity if mode == "re+" else None)
 
 
 # %% [markdown]
@@ -326,7 +339,7 @@ FRAME_DT, FRAME_END = 1.0, 45.0  # ms
 def run_ep(mode, dx, t_end, solver_type="direct"):
     geo, tags = slab(dx)
     t_a = None if mode == "monodomain" else eikonal(geo, tags)
-    solver = ep_solver(mode, geo, tags, t_a=t_a, solver_type=solver_type)
+    solver, _ = ep_solver(mode, geo, tags, t_a=t_a, solver_type=solver_type)
     tracker = ActivationTracker(solver.v, method="threshold", threshold=0.0)
     frames = [solver.v.x.array.astype(np.float32)]
     steps_per_frame = round(FRAME_DT / DT_EP)
@@ -981,7 +994,7 @@ class TimedSolve:
 def run_coupled(mode):
     geo_ep, tags = slab(DX_EP)
     t_a = None if mode == "monodomain" else eikonal(geo_ep, tags)
-    ep = ep_solver(mode, geo_ep, tags, t_a=t_a)
+    ep, conductivity = ep_solver(mode, geo_ep, tags, t_a=t_a)
     geo, backend, problem = mechanics()
     driver = TimedSolve(problem)
     controller = SimulationController(
@@ -991,6 +1004,7 @@ def run_coupled(mode):
         ode_modules=modules,
         dt_mech=DT_MECH,
         dt_ep=DT_EP,
+        conductivity=conductivity,
     )
     print(f"{MODES[mode]}: {type(ep.ode).__name__} → {type(dolfin_ode_solver(ep)).__name__}")
 
