@@ -59,6 +59,7 @@ from simcardemsx.checkpoint import (
     physics_hash,
     write_json,
 )
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController
 
 DT_EP = 0.05
@@ -188,6 +189,7 @@ def _restart_matches_the_uninterrupted_run(
     at_checkpoint = _coupled_state(b)
     if k > 0 and b.conductivity is not None:
         # d has moved, so the restore has something to get wrong (R-E- has no PDE).
+        assert isinstance(b.conductivity, PulledBackConductivity)
         assert np.max(np.abs(b.conductivity.displacement.x.array)) > 0.0
 
     c = build()

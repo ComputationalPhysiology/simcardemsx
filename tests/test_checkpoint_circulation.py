@@ -43,6 +43,7 @@ from pulse.cycle import CycleController, CycleParams, Phase
 from test_cycle_coupling import lv_cycle_params
 
 from simcardemsx.checkpoint import Checkpointer
+from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController
 from simcardemsx.mechanics import CirculationClock, Cycle
 
@@ -114,7 +115,7 @@ def _cycle(modules, lv_ellipsoid, *, initialize: bool):
 def _d_moved(controller: SimulationController) -> bool:
     """The conductivity's displacement is nonzero: the restore or rollback has something
     to get wrong."""
-    assert controller.conductivity is not None
+    assert isinstance(controller.conductivity, PulledBackConductivity)
     return bool(np.max(np.abs(controller.conductivity.displacement.x.array)) > 0.0)
 
 
