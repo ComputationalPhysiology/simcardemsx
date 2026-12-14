@@ -326,7 +326,7 @@ def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, 
         )
     comm = MPI.COMM_WORLD
     _, geometry = biv.load_geometry(biv.GEODIR, comm, settings)
-    EDV = {c: comm.allreduce(geometry.volume(c), op=MPI.SUM) for c in biv.CHAMBERS}
+    EDV = {c: geometry.volume(c) for c in biv.CHAMBERS}
     cachedir = biv.GEODIR / "cache"
     biv.check_operating_point(cachedir, biv.operating_point_fingerprint(EDV, settings))
     p1 = dolfinx.fem.functionspace(geometry.mesh, ("Lagrange", 1))
