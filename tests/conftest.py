@@ -996,7 +996,7 @@ def _ellipsoid_ep_mechanics(
         },
     )
 
-    unloaded = mesh.comm.allreduce(geometry.volume("ENDO"), op=MPI.SUM) / mL
+    unloaded = geometry.volume("ENDO") / mL
     initial = np.asarray(circuit.initial_states, dtype=np.float64)
     i_LV, i_LA = circuit.state_index("V_LV"), circuit.state_index("V_LA")
     V_LA = initial[i_LA] + (initial[i_LV] - unloaded)

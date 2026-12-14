@@ -29,8 +29,6 @@ the backend and the material read them at, or λ is not the fibre stretch.
 
 from dataclasses import dataclass
 
-from mpi4py import MPI
-
 import basix.ufl
 import dolfinx
 import numpy as np
@@ -82,8 +80,7 @@ def _total_blood_volume(problem) -> float:
         name: float(state.x.array[0])
         for name, state in zip(circuit.state_names, problem.circulation_states)
     }
-    comm = problem.geometry.mesh.comm
-    cavity = comm.allreduce(problem.geometry.volume("ENDO", u=problem.u), op=MPI.SUM) / mL
+    cavity = problem.geometry.volume("ENDO", u=problem.u) / mL
     return (
         y["V_LA"]
         + cavity

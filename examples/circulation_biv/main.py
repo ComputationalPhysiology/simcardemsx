@@ -1665,7 +1665,7 @@ def main(argv: list[str] | None = None):
     comm.barrier()
     geo, geometry = load_geometry(GEODIR, comm, run_settings)
 
-    EDV = {c: comm.allreduce(geometry.volume(c), op=MPI.SUM) for c in CHAMBERS}
+    EDV = {c: geometry.volume(c) for c in CHAMBERS}
     logger.info(
         f"Mesh end-diastolic volumes: LV {EDV['LV'] / mL:.1f} mL, RV {EDV['RV'] / mL:.1f} mL",
     )
@@ -1746,7 +1746,7 @@ def main(argv: list[str] | None = None):
     if not args.restart:
         # A restart takes the configuration, the pressures and the circuit state from
         # the checkpoint instead.
-        unloaded = {c: comm.allreduce(geometry.volume(c), op=MPI.SUM) for c in CHAMBERS}
+        unloaded = {c: geometry.volume(c) for c in CHAMBERS}
         logger.info(
             f"Unloaded volumes: LV {unloaded['LV'] / mL:.1f} mL, RV {unloaded['RV'] / mL:.1f} mL",
         )
@@ -1755,9 +1755,7 @@ def main(argv: list[str] | None = None):
         # The circuit starts from the volumes the inflation actually reached, so the
         # cavity constraint holds at t = 0 and the conservation check starts from a
         # consistent state.
-        V0 = {
-            c: comm.allreduce(geometry.volume(c, u=inflation.u), op=MPI.SUM) / mL for c in CHAMBERS
-        }
+        V0 = {c: geometry.volume(c, u=inflation.u) / mL for c in CHAMBERS}
         logger.info(
             f"Inflated to LV {V0['LV']:.2f} mL at {p_inflated[0] / mmHg:.2f} mmHg, "
             f"RV {V0['RV']:.2f} mL at {p_inflated[1] / mmHg:.2f} mmHg",
