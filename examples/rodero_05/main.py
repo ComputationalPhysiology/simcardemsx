@@ -993,10 +993,19 @@ def material(case: Case) -> pulse.HolzapfelOgden:
         field.x.array[:] = parameters[name].value * scale.x.array
         return pulse.Variable(field, "kPa")
 
+    # By name: unpacking a dict of Variables could, as far as mypy sees, fill
+    # HolzapfelOgden's options that are not Variables too
     return pulse.HolzapfelOgden(
         f0=case.f0,
         s0=case.s0,
-        **{name: parameter(name) for name in parameters},
+        a=parameter("a"),
+        b=parameter("b"),
+        a_f=parameter("a_f"),
+        b_f=parameter("b_f"),
+        a_s=parameter("a_s"),
+        b_s=parameter("b_s"),
+        a_fs=parameter("a_fs"),
+        b_fs=parameter("b_fs"),
         use_heaviside=not FIBRE_COMPRESSION_RESISTANCE,
         use_subplus=not FIBRE_COMPRESSION_RESISTANCE,
     )
