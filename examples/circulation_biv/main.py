@@ -295,9 +295,12 @@ EP_MODES = ("durrer", "synchronous", "re+", "re-")
 #: mesh, along its own LDRB fibres rather than the mechanics' cell averages, so the span
 #: differs; post.py measures the one it gets (``total_activation_ms``).
 CV_F = 0.29
-#: ``--ep durrer``: beat's defaults for the endocardial wave (mm/ms) and the height of the
+#: ``--ep durrer``: the speed of the fast endocardial layer (mm/ms) and the height of the
 #: heart frame (0 at the apex, 1 at the base) up to which the endocardium is stimulated.
-ENDOCARDIAL_CV = 2.0
+#: The speed is Wang et al. (2021, Europace 23:i143)'s 89.5 cm/s, which they calibrated to
+#: a simulated QRS of 100 ms with ToR-ORd + Land; beat's default, 2 mm/ms, gave a pseudo-ECG
+#: QRS of about 50 ms here. The height is beat's default.
+ENDOCARDIAL_CV = 0.895
 ENDOCARDIAL_MAX_HEIGHT = 0.85
 DT_EP = 0.05  # ms
 EP_REFINE = 2  # the default of --ep-refine
@@ -580,15 +583,17 @@ def model_settings() -> dict[str, Any]:
             # model at lambda = 1, from its initial states (cells.steady_states).
             "steady_state": {"beats": 200, "bcl_ms": PERIOD, "dt_ms": DT_EP},
             # Conductivities scaled from Niederer's until plane waves along and across the
-            # fibres travel at these velocities within rtol, on a slab whose mean edge
-            # length is the EP mesh's (cells.calibration_slab_dx: its cubes are smaller
-            # than that edge, since their diagonals lengthen the slab's mean edge), with
-            # the endocardial cell's steady state and the run's dt (cells.calibrate). Its
-            # chi and C_m are Niederer's 1400 /cm and beat's 1 uF/cm^2, the chi and C_m
-            # below.
+            # fibres travel at Wang et al. (2021)'s velocities along the fibres and the
+            # sheets (67 and 30 cm/s; their sheet-normal 17 cm/s needs an orthotropic
+            # tensor, so across the fibres is the sheets' 30 cm/s) within rtol, on a slab
+            # whose mean edge length is the EP mesh's (cells.calibration_slab_dx: its
+            # cubes are smaller than that edge, since their diagonals lengthen the slab's
+            # mean edge), with the endocardial cell's steady state and the run's dt
+            # (cells.calibrate). Its chi and C_m are Niederer's 1400 /cm and beat's
+            # 1 uF/cm^2, the chi and C_m below.
             "calibration": {
                 "slab": "mean edge of the EP mesh",
-                "targets_mm_per_ms": {"longitudinal": 0.6, "transverse": 0.3},
+                "targets_mm_per_ms": {"longitudinal": 0.67, "transverse": 0.3},
                 "start": "Niederer",
                 "rtol": 0.02,
             },
