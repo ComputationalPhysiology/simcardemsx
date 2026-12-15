@@ -102,7 +102,10 @@ it. Use `GeneratedActivation` with the zeta split instead.
 
 `pulse.DynamicProblem` evaluates the stress at the generalized-$\alpha$ point between the
 old and new displacement. For a contraction model stepped over the time step this would
-blend two stretches and underestimate the stretch rate. All three backends therefore set
+blend two stretches and underestimate the stretch rate. Both evaluations converge to the
+same solution as the time step shrinks, but at the generalized-$\alpha$ point the error in the
+active tension is several times larger at practical time steps (6.5 times at 2 ms on one
+element). All three backends therefore set
 `evaluate_at_end_of_step = True`, and pulse evaluates their active stress at the true
 end-of-step displacement.
 
