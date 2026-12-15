@@ -582,18 +582,18 @@ def model_settings() -> dict[str, Any]:
             # Each cell type's state at the end of this many beats of the unsplit composed
             # model at lambda = 1, from its initial states (cells.steady_states).
             "steady_state": {"beats": 200, "bcl_ms": PERIOD, "dt_ms": DT_EP},
-            # Conductivities scaled from Niederer's until plane waves along and across the
-            # fibres travel at Wang et al. (2021)'s velocities along the fibres and the
-            # sheets (67 and 30 cm/s; their sheet-normal 17 cm/s needs an orthotropic
-            # tensor, so across the fibres is the sheets' 30 cm/s) within rtol, on a slab
-            # whose mean edge length is the EP mesh's (cells.calibration_slab_dx: its
-            # cubes are smaller than that edge, since their diagonals lengthen the slab's
-            # mean edge), with the endocardial cell's steady state and the run's dt
+            # Orthotropic conductivities scaled from Niederer's (the sheet normal's starting
+            # from the sheets') until plane waves travel at Wang et al. (2021)'s velocities
+            # along the fibres, the sheets and the sheet normal (67, 30 and 17 cm/s) within
+            # rtol, on a slab whose mean edge length is the EP mesh's
+            # (cells.calibration_slab_dx: its cubes are smaller than that edge, since their
+            # diagonals lengthen the slab's mean edge), with the endocardial cell's steady
+            # state and the run's dt
             # (cells.calibrate). Its chi and C_m are Niederer's 1400 /cm and beat's
             # 1 uF/cm^2, the chi and C_m below.
             "calibration": {
                 "slab": "mean edge of the EP mesh",
-                "targets_mm_per_ms": {"longitudinal": 0.67, "transverse": 0.3},
+                "targets_mm_per_ms": {"longitudinal": 0.67, "transverse": 0.3, "normal": 0.17},
                 "start": "Niederer",
                 "rtol": 0.02,
             },
@@ -1322,7 +1322,8 @@ def make_ep_solver(
     cell types ``ep.celltype``), and so do the missing variables: the transfer plan writes
     ``lmbda`` and the backend's outputs back into these arrays in place, and they differ
     between points. ``conductivities`` are the calibration's (``g_il``, ``g_it``,
-    ``g_el``, ``g_et`` in S/m and ``chi`` in 1/m, SI base units), along ``ep.f0``. The
+    ``g_el``, ``g_et`` and, for an orthotropic tensor, ``g_in``, ``g_en`` in S/m and
+    ``chi`` in 1/m, SI base units), along ``ep.f0``, ``ep.s0`` and ``ep.n0``. The
     mass matrix is beat's consistent one, as the calibration measured under.
 
     ``activation`` (a ``beat.activation_sequence.EndocardialActivation``) adds its
@@ -1342,6 +1343,8 @@ def make_ep_solver(
     C_m: pint.registry.Quantity = ep_settings["C_m_uF_per_mm2"] * ureg("uF/mm**2")
     M = beat.conductivities.define_conductivity_tensor(
         f0=ep.f0,
+        s0=ep.s0,
+        n0=ep.n0,
         **{
             name: ureg.Quantity(value, "1/m" if name == "chi" else "S/m")
             for name, value in conductivities.items()
@@ -1740,7 +1743,7 @@ def main(argv: list[str] | None = None):
         steady[cells.CELLTYPES["endo"]],
         h_mm=ep.metadata["h_mm"],
         dt_ms=run_settings["dt_ep"],
-        targets_mm_per_ms=(targets["longitudinal"], targets["transverse"]),
+        targets_mm_per_ms=(targets["longitudinal"], targets["transverse"], targets["normal"]),
         rtol=calibration_settings["rtol"],
         start=calibration_settings["start"],
         path=ep_mesh_folder(args.ep_refine) / CALIBRATION_FILE,

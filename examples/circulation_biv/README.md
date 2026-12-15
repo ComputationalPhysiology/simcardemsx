@@ -121,10 +121,9 @@ by a hair in the LV (4.999 mmHg) and by 0.24 mmHg in the RV (4.756).
    slab's default (`examples/odefiles/composed.py`). Every node starts from the steady
    state of its cell type, paced for 200 beats at 1000 ms with the unsplit model (cached
    under `meshes/ukb_mean_ed_clipped/cache/`).
-6. **Conductivities**: calibrated so that a plane wave travels at 0.67 mm/ms along the
-   fibres and 0.30 across, to 2 %, the velocities along the fibres and the sheets of Wang
-   et al. (2021, Europace 23:i143), who use the same cell model. Their sheet-normal 0.17
-   mm/ms needs an orthotropic conductivity, which the BiV does not have yet. The
+6. **Conductivities**: orthotropic, calibrated so that a plane wave travels at 0.67 mm/ms
+   along the fibres, 0.30 along the sheets and 0.17 along the sheet normal, to 2 %, the
+   velocities of Wang et al. (2021, Europace 23:i143), who use the same cell model. The
    calibration slab has the EP mesh's mean edge length (2.39 mm; its cubes are 1.95 mm, as
    their diagonals lengthen the mean edge), since at this resolution the velocity depends
    strongly on the mesh size. The inputs and the result are in

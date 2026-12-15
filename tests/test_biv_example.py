@@ -561,7 +561,11 @@ def test_physics_records_the_ep_mesh_and_calibration():
     assert ep["mesh"]["refine_option"] == "parent_cell_and_facet"
     assert ep["mesh"]["fibres"]["space"] == "DG_0"
     assert ep["mesh"]["layers"] == {"endo_size": 0.3, "epi_size": 0.3}
-    assert ep["calibration"]["targets_mm_per_ms"] == {"longitudinal": 0.67, "transverse": 0.3}
+    assert ep["calibration"]["targets_mm_per_ms"] == {
+        "longitudinal": 0.67,
+        "transverse": 0.3,
+        "normal": 0.17,
+    }
     assert ep["calibration"]["start"] == "Niederer"
     assert ep["calibration"]["rtol"] == 0.02
     assert ep["steady_state"]["beats"] == 200
@@ -986,21 +990,68 @@ def test_electrodes_sit_where_the_table_says():
         np.testing.assert_allclose([z[0], a[0], r[0]], [height, angle, radius], atol=1e-9)
 
 
-def test_ecg_rows_have_the_twelve_leads(monkeypatch):
-    """One row per saved time: ``t_ms`` and the twelve leads, in ``twelve_lead()``'s
-    order, from the electrodes' potentials (here fixed, in place of beat's solve)."""
+def _axis_ep():
+    """A unit cube whose fibres, sheets and sheet normals are x, y and z (DG0)."""
     from mpi4py import MPI
 
-    import beat.ecg
     import dolfinx
 
     mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
     space = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
-    f0 = dolfinx.fem.Function(space)
-    f0.interpolate(
-        lambda x: np.vstack([np.ones(x.shape[1]), np.zeros(x.shape[1]), np.zeros(x.shape[1])]),
-    )
-    ep = types.SimpleNamespace(mesh=mesh, f0=f0)
+    fields = []
+    for axis in range(3):
+        f = dolfinx.fem.Function(space)
+        f.interpolate(lambda x, axis=axis: np.eye(3)[:, [axis]] * np.ones(x.shape[1]))
+        fields.append(f)
+    return types.SimpleNamespace(mesh=mesh, f0=fields[0], s0=fields[1], n0=fields[2])
+
+
+@pytest.mark.parametrize("orthotropic", [True, False])
+def test_ecg_rows_take_the_run_s_tensor(monkeypatch, orthotropic):
+    """The ECG's conductivity tensor is orthotropic, along the EP mesh's sheets and sheet
+    normals, for a calibration with ``g_in``/``g_en``, and transversely isotropic for one
+    without them (a run calibrated before the sheet normal was), as each run's was."""
+    from mpi4py import MPI
+
+    import beat.ecg
+    import dolfinx
+    import ufl
+
+    ep = _axis_ep()
+    given = []
+
+    def recording(**kwargs):
+        given.append(kwargs["M"])
+        raise StopIteration
+
+    monkeypatch.setattr(beat, "ECGRecovery", recording)
+    conductivities = {"g_il": 1.0, "g_it": 0.5, "g_el": 4.0, "g_et": 6.0, "chi": 2.0}
+    if orthotropic:
+        conductivities |= {"g_in": 0.1, "g_en": 0.4}
+    with pytest.raises(StopIteration):
+        post.ecg_rows([0.0], [np.zeros(1)], ep, conductivities, {}, C_m_uF_per_m2=1.0)
+
+    def diagonal(i):
+        form = dolfinx.fem.form(given[0][i, i] * ufl.dx(domain=ep.mesh))
+        return ep.mesh.comm.allreduce(dolfinx.fem.assemble_scalar(form), op=MPI.SUM)
+
+    def harmonic(g_i, g_e):
+        return g_i * g_e / (g_i + g_e)
+
+    # beat scales M into its own units, so compare each direction with the fibres'
+    assert diagonal(1) / diagonal(0) == pytest.approx(harmonic(0.5, 6.0) / harmonic(1.0, 4.0))
+    expected = harmonic(0.1, 0.4) if orthotropic else harmonic(0.5, 6.0)
+    assert diagonal(2) / diagonal(0) == pytest.approx(expected / harmonic(1.0, 4.0))
+
+
+def test_ecg_rows_have_the_twelve_leads(monkeypatch):
+    """One row per saved time: ``t_ms`` and the twelve leads, in ``twelve_lead()``'s
+    order, from the electrodes' potentials (here fixed, in place of beat's solve)."""
+
+    import beat.ecg
+    import dolfinx
+
+    ep = _axis_ep()
     names = list(post.ELECTRODES)
     potentials = {name: float(k) for k, name in enumerate(names)}
 
@@ -1021,7 +1072,7 @@ def test_ecg_rows_have_the_twelve_leads(monkeypatch):
 
     monkeypatch.setattr(beat, "ECGRecovery", recording)
     points = {name: np.array([2.0 + k, 0.0, 0.0]) for k, name in enumerate(names)}
-    v = np.zeros(dolfinx.fem.functionspace(mesh, ("P", 1)).dofmap.index_map.size_local)
+    v = np.zeros(dolfinx.fem.functionspace(ep.mesh, ("P", 1)).dofmap.index_map.size_local)
     conductivities = {"g_il": 1.0, "g_it": 0.5, "g_el": 4.0, "g_et": 6.0, "chi": 140000.0}
 
     rows = post.ecg_rows(

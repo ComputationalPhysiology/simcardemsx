@@ -199,13 +199,14 @@ def calibrate(
     *,
     h_mm: float,
     dt_ms: float,
-    targets_mm_per_ms: tuple[float, float],
+    targets_mm_per_ms: tuple[float, float, float],
     rtol: float,
     start: str,
     path: Path,
 ) -> dict:
-    """Conductivities that give a plane wave the target velocities along and across the
-    fibres within ``rtol`` (``beat.conduction_velocity.calibrate_conductivities``, starting
+    """Orthotropic conductivities that give a plane wave the target velocities along the
+    fibres, the sheets and the sheet normal (``targets_mm_per_ms``, in that order) within
+    ``rtol`` (``beat.conduction_velocity.calibrate_conductivities``, starting
     from ``beat.conductivities.default_conductivities(start)``), measured with the
     endocardial cell on a slab whose mean edge length is ``h_mm``, the EP mesh's
     (:func:`calibration_slab_dx`).

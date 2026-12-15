@@ -526,9 +526,11 @@ def ecg_rows(
 
     ``beat.ECGRecovery`` with ``sigma_b`` 1, ``C_m`` ``C_m_uF_per_m2`` (the run's
     ``ep.C_m_uF_per_mm2`` times 1e6, for a mesh in metres) and ``M`` the conductivity
-    tensor along ``ep.f0`` of ``conductivities`` (``g_il``, ``g_it``, ``g_el``, ``g_et`` in
-    S/m and ``chi`` in 1/m: the run's
-    calibration), and ``beat.ecg.ElectrodePotentials`` at ``points``, combined by
+    tensor along ``ep.f0``, ``ep.s0`` and ``ep.n0`` of ``conductivities`` (``g_il``,
+    ``g_it``, ``g_el``, ``g_et`` and, if the run's tensor was orthotropic, ``g_in``,
+    ``g_en`` in S/m and ``chi`` in 1/m: the run's calibration; without ``g_in`` and
+    ``g_en``, as in a run calibrated before the sheet normal was, it is transversely
+    isotropic, as that run's was), and ``beat.ecg.ElectrodePotentials`` at ``points``, combined by
     ``beat.ecg.twelve_lead()``. Each row is ``t_ms`` and a column per lead, in that order.
     """
     ureg = beat.units.ureg
@@ -538,7 +540,12 @@ def ecg_rows(
         else ureg.Quantity(value, "1/m" if name == "chi" else "S/m")
         for name, value in conductivities.items()
     }
-    M = beat.conductivities.define_conductivity_tensor(f0=ep.f0, **quantities)
+    M = beat.conductivities.define_conductivity_tensor(
+        f0=ep.f0,
+        s0=ep.s0,
+        n0=ep.n0,
+        **quantities,
+    )
     v = dolfinx.fem.Function(dolfinx.fem.functionspace(ep.mesh, ("Lagrange", 1)), name="v")
     recovery = beat.ECGRecovery(v=v, sigma_b=1.0, C_m=C_m_uF_per_m2, M=M)
     potentials = beat.ecg.ElectrodePotentials(recovery, points)
