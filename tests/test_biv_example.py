@@ -392,7 +392,7 @@ def test_durrer_is_the_default_and_physics():
     assert set(durrer["root_sites"]) == set(DURRER_ROOT_SITES)
     site = durrer["root_sites"]["RV septal"]
     assert site == {"surface": "RV", "height": 0.5, "position": "septal", "delay": 5.0}
-    assert durrer["endocardial_cv_mm_per_ms"] == 2.0
+    assert durrer["endocardial_cv_mm_per_ms"] == 0.895  # Wang et al. 2021
     assert durrer["max_height"] == 0.85
     assert durrer["anterior_point"] == "centroid of PV_ED.stl"
     parameters = inspect.signature(EndocardialActivation.stimulus).parameters
@@ -561,7 +561,11 @@ def test_physics_records_the_ep_mesh_and_calibration():
     assert ep["mesh"]["refine_option"] == "parent_cell_and_facet"
     assert ep["mesh"]["fibres"]["space"] == "DG_0"
     assert ep["mesh"]["layers"] == {"endo_size": 0.3, "epi_size": 0.3}
-    assert ep["calibration"]["targets_mm_per_ms"] == {"longitudinal": 0.6, "transverse": 0.3}
+    assert ep["calibration"]["targets_mm_per_ms"] == {
+        "longitudinal": 0.67,
+        "transverse": 0.3,
+        "normal": 0.17,
+    }
     assert ep["calibration"]["start"] == "Niederer"
     assert ep["calibration"]["rtol"] == 0.02
     assert ep["steady_state"]["beats"] == 200
@@ -986,21 +990,68 @@ def test_electrodes_sit_where_the_table_says():
         np.testing.assert_allclose([z[0], a[0], r[0]], [height, angle, radius], atol=1e-9)
 
 
-def test_ecg_rows_have_the_twelve_leads(monkeypatch):
-    """One row per saved time: ``t_ms`` and the twelve leads, in ``twelve_lead()``'s
-    order, from the electrodes' potentials (here fixed, in place of beat's solve)."""
+def _axis_ep():
+    """A unit cube whose fibres, sheets and sheet normals are x, y and z (DG0)."""
     from mpi4py import MPI
 
-    import beat.ecg
     import dolfinx
 
     mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
     space = dolfinx.fem.functionspace(mesh, ("DG", 0, (3,)))
-    f0 = dolfinx.fem.Function(space)
-    f0.interpolate(
-        lambda x: np.vstack([np.ones(x.shape[1]), np.zeros(x.shape[1]), np.zeros(x.shape[1])]),
-    )
-    ep = types.SimpleNamespace(mesh=mesh, f0=f0)
+    fields = []
+    for axis in range(3):
+        f = dolfinx.fem.Function(space)
+        f.interpolate(lambda x, axis=axis: np.eye(3)[:, [axis]] * np.ones(x.shape[1]))
+        fields.append(f)
+    return types.SimpleNamespace(mesh=mesh, f0=fields[0], s0=fields[1], n0=fields[2])
+
+
+@pytest.mark.parametrize("orthotropic", [True, False])
+def test_ecg_rows_take_the_run_s_tensor(monkeypatch, orthotropic):
+    """The ECG's conductivity tensor is orthotropic, along the EP mesh's sheets and sheet
+    normals, for a calibration with ``g_in``/``g_en``, and transversely isotropic for one
+    without them (a run calibrated before the sheet normal was), as each run's was."""
+    from mpi4py import MPI
+
+    import beat.ecg
+    import dolfinx
+    import ufl
+
+    ep = _axis_ep()
+    given = []
+
+    def recording(**kwargs):
+        given.append(kwargs["M"])
+        raise StopIteration
+
+    monkeypatch.setattr(beat, "ECGRecovery", recording)
+    conductivities = {"g_il": 1.0, "g_it": 0.5, "g_el": 4.0, "g_et": 6.0, "chi": 2.0}
+    if orthotropic:
+        conductivities |= {"g_in": 0.1, "g_en": 0.4}
+    with pytest.raises(StopIteration):
+        post.ecg_rows([0.0], [np.zeros(1)], ep, conductivities, {}, C_m_uF_per_m2=1.0)
+
+    def diagonal(i):
+        form = dolfinx.fem.form(given[0][i, i] * ufl.dx(domain=ep.mesh))
+        return ep.mesh.comm.allreduce(dolfinx.fem.assemble_scalar(form), op=MPI.SUM)
+
+    def harmonic(g_i, g_e):
+        return g_i * g_e / (g_i + g_e)
+
+    # beat scales M into its own units, so compare each direction with the fibres'
+    assert diagonal(1) / diagonal(0) == pytest.approx(harmonic(0.5, 6.0) / harmonic(1.0, 4.0))
+    expected = harmonic(0.1, 0.4) if orthotropic else harmonic(0.5, 6.0)
+    assert diagonal(2) / diagonal(0) == pytest.approx(expected / harmonic(1.0, 4.0))
+
+
+def test_ecg_rows_have_the_twelve_leads(monkeypatch):
+    """One row per saved time: ``t_ms`` and the twelve leads, in ``twelve_lead()``'s
+    order, from the electrodes' potentials (here fixed, in place of beat's solve)."""
+
+    import beat.ecg
+    import dolfinx
+
+    ep = _axis_ep()
     names = list(post.ELECTRODES)
     potentials = {name: float(k) for k, name in enumerate(names)}
 
@@ -1021,7 +1072,7 @@ def test_ecg_rows_have_the_twelve_leads(monkeypatch):
 
     monkeypatch.setattr(beat, "ECGRecovery", recording)
     points = {name: np.array([2.0 + k, 0.0, 0.0]) for k, name in enumerate(names)}
-    v = np.zeros(dolfinx.fem.functionspace(mesh, ("P", 1)).dofmap.index_map.size_local)
+    v = np.zeros(dolfinx.fem.functionspace(ep.mesh, ("P", 1)).dofmap.index_map.size_local)
     conductivities = {"g_il": 1.0, "g_it": 0.5, "g_el": 4.0, "g_et": 6.0, "chi": 140000.0}
 
     rows = post.ecg_rows(
@@ -1383,3 +1434,29 @@ def test_biv_media_from_results_frames_up_to_the_run_end(tmp_path, monkeypatch):
         ["post.py"], t_end=1000.0,
     )  # fmt: skip
     assert built == written == [[0.0]]
+
+
+def _triangle_ecg(end_ms: float = 150.0) -> list[dict[str, float]]:
+    """Two leads with a triangle pulse from 10 to 60 ms (peak at 35), in opposite signs,
+    on a 0.5 ms grid, plus a constant offset that the measurement must ignore."""
+    rows = []
+    for i in range(int(end_ms / 0.5) + 1):
+        t = 0.5 * i
+        pulse = max(0.0, 1.0 - abs(t - 35.0) / 25.0)
+        rows.append({"t_ms": t, "I": 3.0 + pulse, "II": -2.0 - 2.0 * pulse})
+    return rows
+
+
+def test_qrs_duration_is_the_span_above_the_threshold():
+    """The RMS over the leads follows the triangle, so it is at least 10 % of its peak
+    from 12.5 to 57.5 ms, 45 ms; at 50 % from 22.5 to 47.5 ms."""
+    assert post.qrs_duration_ms(_triangle_ecg()) == pytest.approx(45.0)
+    assert post.qrs_duration_ms(_triangle_ecg(), threshold=0.5) == pytest.approx(25.0)
+
+
+def test_qrs_duration_is_none_when_it_cannot_be_measured():
+    """No rows, no signal, or a QRS still going at the end of the window."""
+    assert post.qrs_duration_ms([]) is None
+    flat = [{"t_ms": float(t), "I": 1.0} for t in range(100)]
+    assert post.qrs_duration_ms(flat) is None
+    assert post.qrs_duration_ms(_triangle_ecg(), window_ms=40.0) is None

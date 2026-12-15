@@ -28,11 +28,13 @@ before the EP mesh existed (no ``ep_refine``), and a missing or binary ``PV_ED.s
   myocardium (at the mechanics form's quadrature points, as ``steps.csv``'s) and the
   minimum and maximum over those points, one row per time both were saved at.
 - ``ecg.csv`` and ``ecg.png``: the twelve-lead pseudo-ECG of the saved ``v``, one row
-  per time ``v`` was saved at. ``beat.ECGRecovery`` on the EP mesh with the run's
-  conductivities (``summary.json``'s ``ep_mesh``, or ``ep_r<n>/calibration.json`` for a
-  run that wrote no summary, :func:`run_conductivities`) and electrodes placed by beat's
-  heart frame (:data:`ELECTRODES`, :func:`electrode_points`). There is no torso: the
-  medium is infinite and homogeneous, and motion is ignored.
+  per time ``v`` was saved at. ``summary.json``'s ``qrs_duration_ms`` is the first
+  beat's QRS on it (:func:`qrs_duration_ms`), absent when it cannot be measured.
+  ``beat.ECGRecovery`` on the EP mesh with the run's conductivities (``summary.json``'s
+  ``ep_mesh``, or ``ep_r<n>/calibration.json`` for a run that wrote no summary,
+  :func:`run_conductivities`) and electrodes placed by beat's heart frame
+  (:data:`ELECTRODES`, :func:`electrode_points`). There is no torso: the medium is
+  infinite and homogeneous, and motion is ignored.
 - ``transfer.png`` (needs pyvista and imageio): at the saved time nearest the median
   activation time, ``S`` on the EP mesh beside ``input_S`` (what the backend received)
   averaged onto the mechanics P1 space, and ``lmbda_ep`` (what EP holds) beside ``lmbda``,
@@ -234,6 +236,42 @@ def reinflation_error_mm(x_ed: np.ndarray, x_unloaded: np.ndarray, u: np.ndarray
     inflation's ``u`` and the end-diastolic points they came from (all in m, one row per
     point): ``max |x_unloaded + u - x_ed|``."""
     return float(np.max(np.linalg.norm(x_unloaded + u - x_ed, axis=1)) * 1e3)
+
+
+#: :func:`qrs_duration_ms`: the window after the first saved time, and the fraction of the
+#: leads' RMS peak that the QRS spans
+QRS_WINDOW_MS = 150.0
+QRS_THRESHOLD = 0.1
+
+
+def qrs_duration_ms(
+    rows: Sequence[Mapping[str, float]],
+    window_ms: float = QRS_WINDOW_MS,
+    threshold: float = QRS_THRESHOLD,
+) -> float | None:
+    """The first beat's QRS duration (ms) on the pseudo-ECG ``rows`` (``t_ms`` and one
+    column per lead).
+
+    Each lead is taken relative to its value at the first time, and the QRS is the span
+    over which the RMS over the leads is at least ``threshold`` of its peak within the
+    first ``window_ms``. ``threshold`` 0.1 clears the low plateau after the QRS (about
+    5 % of the peak here). Returns None without rows, or when the RMS has not fallen
+    below ``threshold`` again by the end of the window (a QRS longer than it).
+    """
+    if not rows:
+        return None
+    names = [k for k in rows[0] if k != "t_ms"]
+    t = np.array([r["t_ms"] for r in rows], dtype=float)
+    X = np.array([[r[k] for k in names] for r in rows], dtype=float)
+    keep = t <= t[0] + window_ms
+    t, X = t[keep], X[keep] - X[0]
+    rms = np.sqrt((X**2).mean(axis=1))
+    if rms.max() <= 0:
+        return None
+    above = np.flatnonzero(rms >= threshold * rms.max())
+    if above[-1] == len(t) - 1:
+        return None
+    return float(t[above[-1]] - t[above[0]])
 
 
 def first_activation_ms(
@@ -488,9 +526,11 @@ def ecg_rows(
 
     ``beat.ECGRecovery`` with ``sigma_b`` 1, ``C_m`` ``C_m_uF_per_m2`` (the run's
     ``ep.C_m_uF_per_mm2`` times 1e6, for a mesh in metres) and ``M`` the conductivity
-    tensor along ``ep.f0`` of ``conductivities`` (``g_il``, ``g_it``, ``g_el``, ``g_et`` in
-    S/m and ``chi`` in 1/m: the run's
-    calibration), and ``beat.ecg.ElectrodePotentials`` at ``points``, combined by
+    tensor along ``ep.f0``, ``ep.s0`` and ``ep.n0`` of ``conductivities`` (``g_il``,
+    ``g_it``, ``g_el``, ``g_et`` and, if the run's tensor was orthotropic, ``g_in``,
+    ``g_en`` in S/m and ``chi`` in 1/m: the run's calibration; without ``g_in`` and
+    ``g_en``, as in a run calibrated before the sheet normal was, it is transversely
+    isotropic, as that run's was), and ``beat.ecg.ElectrodePotentials`` at ``points``, combined by
     ``beat.ecg.twelve_lead()``. Each row is ``t_ms`` and a column per lead, in that order.
     """
     ureg = beat.units.ureg
@@ -500,7 +540,12 @@ def ecg_rows(
         else ureg.Quantity(value, "1/m" if name == "chi" else "S/m")
         for name, value in conductivities.items()
     }
-    M = beat.conductivities.define_conductivity_tensor(f0=ep.f0, **quantities)
+    M = beat.conductivities.define_conductivity_tensor(
+        f0=ep.f0,
+        s0=ep.s0,
+        n0=ep.n0,
+        **quantities,
+    )
     v = dolfinx.fem.Function(dolfinx.fem.functionspace(ep.mesh, ("Lagrange", 1)), name="v")
     recovery = beat.ECGRecovery(v=v, sigma_b=1.0, C_m=C_m_uF_per_m2, M=M)
     potentials = beat.ecg.ElectrodePotentials(recovery, points)
@@ -889,6 +934,10 @@ def main(argv: list[str] | None = None) -> None:
         log_ecg.start()
         for row in rows:
             log_ecg.append(row)
+        qrs = qrs_duration_ms(rows)
+        if qrs is not None:
+            summary["qrs_duration_ms"] = qrs
+            (post_dir / "summary.json").write_text(json.dumps(summary, indent=4))
     else:
         rows = []
     plots = plots_available()

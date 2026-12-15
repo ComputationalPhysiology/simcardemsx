@@ -121,15 +121,16 @@ by a hair in the LV (4.999 mmHg) and by 0.24 mmHg in the RV (4.756).
    slab's default (`examples/odefiles/composed.py`). Every node starts from the steady
    state of its cell type, paced for 200 beats at 1000 ms with the unsplit model (cached
    under `meshes/ukb_mean_ed_clipped/cache/`).
-6. **Conductivities**: calibrated so that a plane wave travels at 0.6 mm/ms along the
-   fibres and 0.3 across, to 2 %, on beat's calibration slab of cubes whose side h is the
-   EP mesh's mean edge length, 2.32 mm. The inputs and the result are in
-   `ep_r<n>/calibration.json`. The velocities hold on that slab, not on the BiV: the
-   slab's mean edge is about 23 % longer than the EP mesh's, and at this resolution the
-   velocity depends strongly on the mesh size, so the BiV's own velocities, which are not
-   measured, are likely higher.
+6. **Conductivities**: orthotropic, calibrated so that a plane wave travels at 0.67 mm/ms
+   along the fibres, 0.30 along the sheets and 0.17 along the sheet normal, to 2 %, the
+   velocities of Wang et al. (2021, Europace 23:i143), who use the same cell model. The
+   calibration slab has the EP mesh's mean edge length (2.39 mm; its cubes are 1.95 mm, as
+   their diagonals lengthen the mean edge), since at this resolution the velocity depends
+   strongly on the mesh size. The inputs and the result are in
+   `ep_r<n>/calibration.json`.
 7. **Activation**: Durrer's endocardial sequence (beat's `EndocardialActivation`, with its
-   root sites, an endocardial velocity of 2 mm/ms and a height of 0.85), stimulating the
+   root sites, a height of 0.85, and the endocardial velocity of Wang et al. (2021),
+   0.895 mm/ms, which they calibrated to a QRS of 100 ms), stimulating the
    monodomain PDE once per beat. The anterior direction of beat's heart frame points at
    the centroid of the pulmonary valve (`PV_ED.stl`). `--ep synchronous`, `re+` and `re-`
    are the alternatives, below.
