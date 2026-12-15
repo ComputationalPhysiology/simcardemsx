@@ -580,11 +580,14 @@ def model_settings() -> dict[str, Any]:
             # model at lambda = 1, from its initial states (cells.steady_states).
             "steady_state": {"beats": 200, "bcl_ms": PERIOD, "dt_ms": DT_EP},
             # Conductivities scaled from Niederer's until plane waves along and across the
-            # fibres travel at these velocities within rtol, on a slab of the EP mesh's mean
-            # edge length, with the endocardial cell's steady state and the run's dt
-            # (cells.calibrate). Its chi and C_m are Niederer's 1400 /cm and beat's
-            # 1 uF/cm^2, the chi and C_m below.
+            # fibres travel at these velocities within rtol, on a slab whose mean edge
+            # length is the EP mesh's (cells.calibration_slab_dx: its cubes are smaller
+            # than that edge, since their diagonals lengthen the slab's mean edge), with
+            # the endocardial cell's steady state and the run's dt (cells.calibrate). Its
+            # chi and C_m are Niederer's 1400 /cm and beat's 1 uF/cm^2, the chi and C_m
+            # below.
             "calibration": {
+                "slab": "mean edge of the EP mesh",
                 "targets_mm_per_ms": {"longitudinal": 0.6, "transverse": 0.3},
                 "start": "Niederer",
                 "rtol": 0.02,
