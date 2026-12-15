@@ -392,7 +392,7 @@ def test_durrer_is_the_default_and_physics():
     assert set(durrer["root_sites"]) == set(DURRER_ROOT_SITES)
     site = durrer["root_sites"]["RV septal"]
     assert site == {"surface": "RV", "height": 0.5, "position": "septal", "delay": 5.0}
-    assert durrer["endocardial_cv_mm_per_ms"] == 2.0
+    assert durrer["endocardial_cv_mm_per_ms"] == 0.895  # Wang et al. 2021
     assert durrer["max_height"] == 0.85
     assert durrer["anterior_point"] == "centroid of PV_ED.stl"
     parameters = inspect.signature(EndocardialActivation.stimulus).parameters
@@ -561,7 +561,7 @@ def test_physics_records_the_ep_mesh_and_calibration():
     assert ep["mesh"]["refine_option"] == "parent_cell_and_facet"
     assert ep["mesh"]["fibres"]["space"] == "DG_0"
     assert ep["mesh"]["layers"] == {"endo_size": 0.3, "epi_size": 0.3}
-    assert ep["calibration"]["targets_mm_per_ms"] == {"longitudinal": 0.6, "transverse": 0.3}
+    assert ep["calibration"]["targets_mm_per_ms"] == {"longitudinal": 0.67, "transverse": 0.3}
     assert ep["calibration"]["start"] == "Niederer"
     assert ep["calibration"]["rtol"] == 0.02
     assert ep["steady_state"]["beats"] == 200
@@ -1383,3 +1383,29 @@ def test_biv_media_from_results_frames_up_to_the_run_end(tmp_path, monkeypatch):
         ["post.py"], t_end=1000.0,
     )  # fmt: skip
     assert built == written == [[0.0]]
+
+
+def _triangle_ecg(end_ms: float = 150.0) -> list[dict[str, float]]:
+    """Two leads with a triangle pulse from 10 to 60 ms (peak at 35), in opposite signs,
+    on a 0.5 ms grid, plus a constant offset that the measurement must ignore."""
+    rows = []
+    for i in range(int(end_ms / 0.5) + 1):
+        t = 0.5 * i
+        pulse = max(0.0, 1.0 - abs(t - 35.0) / 25.0)
+        rows.append({"t_ms": t, "I": 3.0 + pulse, "II": -2.0 - 2.0 * pulse})
+    return rows
+
+
+def test_qrs_duration_is_the_span_above_the_threshold():
+    """The RMS over the leads follows the triangle, so it is at least 10 % of its peak
+    from 12.5 to 57.5 ms, 45 ms; at 50 % from 22.5 to 47.5 ms."""
+    assert post.qrs_duration_ms(_triangle_ecg()) == pytest.approx(45.0)
+    assert post.qrs_duration_ms(_triangle_ecg(), threshold=0.5) == pytest.approx(25.0)
+
+
+def test_qrs_duration_is_none_when_it_cannot_be_measured():
+    """No rows, no signal, or a QRS still going at the end of the window."""
+    assert post.qrs_duration_ms([]) is None
+    flat = [{"t_ms": float(t), "I": 1.0} for t in range(100)]
+    assert post.qrs_duration_ms(flat) is None
+    assert post.qrs_duration_ms(_triangle_ecg(), window_ms=40.0) is None
