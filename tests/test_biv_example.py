@@ -131,6 +131,8 @@ def test_circuit_period_goes_in_before_flattening():
 
 #: End-diastolic volumes (m^3) of the order of the BiV's.
 EDV = {"LV": 123.49e-6, "RV": 97.40e-6}
+#: A mesh digest (:func:`main.mesh_digest`) for the fingerprint tests
+MESH = "0" * 64
 
 
 def test_physics_records_how_pulse_unloads():
@@ -148,30 +150,66 @@ def test_operating_point_fingerprint_survives_the_resolved_settings(tmp_path):
     run_settings = biv.settings(biv.parse_args([]))
     write_resolved_settings(tmp_path / "config.resolved.toml", run_settings)
     read_back = read_resolved_settings(tmp_path / "config.resolved.toml")
-    assert biv.operating_point_fingerprint(EDV, read_back) == biv.operating_point_fingerprint(
+    assert biv.operating_point_fingerprint(EDV, read_back, MESH) == biv.operating_point_fingerprint(
         EDV,
         run_settings,
+        MESH,
     )
 
 
 def test_operating_point_fingerprint_moves_with_its_inputs(monkeypatch):
-    """The end-diastolic volumes, :data:`UNLOADING` and the material move the
+    """The end-diastolic volumes, the mesh, :data:`UNLOADING` and the material move the
     fingerprint; ``--tref``, which neither the circuit alone nor the passive prestress
     reads, does not, so the ``Tref`` sweep shares one operating point."""
     run_settings = biv.settings(biv.parse_args([]))
-    fingerprint = biv.operating_point_fingerprint(EDV, run_settings)
-    assert biv.operating_point_fingerprint({**EDV, "LV": 108.9e-6}, run_settings) != fingerprint
+    fingerprint = biv.operating_point_fingerprint(EDV, run_settings, MESH)
     assert (
-        biv.operating_point_fingerprint(EDV, biv.settings(biv.parse_args(["--tref", "6"])))
+        biv.operating_point_fingerprint({**EDV, "LV": 108.9e-6}, run_settings, MESH) != fingerprint
+    )
+    assert (
+        biv.operating_point_fingerprint(EDV, biv.settings(biv.parse_args(["--tref", "6"])), MESH)
         == fingerprint
     )
 
     stiffer = copy.deepcopy(run_settings)
     stiffer["mechanics"]["material"]["HolzapfelOgden"]["a_f"] *= 2
-    assert biv.operating_point_fingerprint(EDV, stiffer) != fingerprint
+    assert biv.operating_point_fingerprint(EDV, stiffer, MESH) != fingerprint
+
+    assert biv.operating_point_fingerprint(EDV, run_settings, "1" * 64) != fingerprint
 
     monkeypatch.setattr(biv, "UNLOADING", {**biv.UNLOADING, "fibres": "as the reference's"})
-    assert biv.operating_point_fingerprint(EDV, biv.settings(biv.parse_args([]))) != fingerprint
+    assert (
+        biv.operating_point_fingerprint(EDV, biv.settings(biv.parse_args([])), MESH) != fingerprint
+    )
+
+
+def test_mesh_digest_sees_a_turned_mesh():
+    """The same coordinates give the same digest, whatever the local order of the nodes;
+    the mesh turned half a revolution about z, as cardiac-geometriesx 0.25.0's ``rotate``
+    turned the BiV, has the same volumes but another digest, and so does a shift of
+    1e-6 m."""
+    from mpi4py import MPI
+
+    import dolfinx
+
+    def box():
+        return dolfinx.mesh.create_box(
+            MPI.COMM_WORLD,
+            [np.array([0.0, 0.0, 0.0]), np.array([0.03, 0.02, 0.01])],
+            [3, 2, 1],
+        )
+
+    mesh = box()
+    digest = biv.mesh_digest(mesh)
+    assert biv.mesh_digest(box()) == digest
+
+    turned = box()
+    turned.geometry.x[:, :2] *= -1.0
+    assert biv.mesh_digest(turned) != digest
+
+    shifted = box()
+    shifted.geometry.x[:, 0] += 1e-6
+    assert biv.mesh_digest(shifted) != digest
 
 
 def test_a_stale_operating_point_is_discarded(tmp_path):

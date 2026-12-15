@@ -366,7 +366,10 @@ def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, 
     _, geometry = biv.load_geometry(biv.GEODIR, comm, settings)
     EDV = {c: geometry.volume(c) for c in biv.CHAMBERS}
     cachedir = biv.GEODIR / "cache"
-    biv.check_operating_point(cachedir, biv.operating_point_fingerprint(EDV, settings))
+    biv.check_operating_point(
+        cachedir,
+        biv.operating_point_fingerprint(EDV, settings, biv.mesh_digest(geometry.mesh)),
+    )
     p1 = dolfinx.fem.functionspace(geometry.mesh, ("Lagrange", 1))
     x_ed = p1.tabulate_dof_coordinates().copy()
     geometry.deform(biv.read_prestress(geometry.mesh, cachedir, settings))
