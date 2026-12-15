@@ -1389,9 +1389,10 @@ def _triangle_ecg(end_ms: float = 150.0) -> list[dict[str, float]]:
     """Two leads with a triangle pulse from 10 to 60 ms (peak at 35), in opposite signs,
     on a 0.5 ms grid, plus a constant offset that the measurement must ignore."""
     rows = []
-    for t in np.arange(0.0, end_ms + 0.25, 0.5):
+    for i in range(int(end_ms / 0.5) + 1):
+        t = 0.5 * i
         pulse = max(0.0, 1.0 - abs(t - 35.0) / 25.0)
-        rows.append({"t_ms": float(t), "I": 3.0 + pulse, "II": -2.0 - 2.0 * pulse})
+        rows.append({"t_ms": t, "I": 3.0 + pulse, "II": -2.0 - 2.0 * pulse})
     return rows
 
 
