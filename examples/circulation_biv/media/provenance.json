@@ -1,20 +1,20 @@
 {
   "provenance": {
-    "git_commit": "3ce7c6f28564cf3361057013aaafd3edb8529fe1",
+    "git_commit": "229486d510ed7bfec27fe5c7ccd3f0f12d2c0dff",
     "git_dirty": false,
     "versions": {
-      "simcardemsx": "0.3.0",
+      "simcardemsx": "0.5.0",
       "fenics-dolfinx": "0.11.0.post0",
-      "fenicsx-pulse": "0.13.1",
-      "fenicsx-beat": "0.16.0",
+      "fenicsx-pulse": "0.14.0",
+      "fenicsx-beat": "0.17.2",
       "gotranx": "2.11.0",
-      "crossbridge": "0.3.4",
-      "io4dolfinx": "1.3.0",
-      "numpy": "2.4.6",
+      "crossbridge": "0.8.0",
+      "io4dolfinx": "2.3.0",
+      "numpy": "2.5.5",
       "petsc4py": "3.25.1"
     },
     "n_ranks": 1,
-    "utc": "2026-11-30T12:10:16.826278+00:00"
+    "utc": "2026-12-16T06:05:40.784117+00:00"
   },
   "runs": {
     "circulation_biv": {
@@ -94,6 +94,7 @@
         ],
         "cell_scheme": "rush_larsen_2",
         "splitting": "strang",
+        "conductivity": "pulled_back",
         "chi_per_mm": 140.0,
         "C_m_uF_per_mm2": 0.01,
         "ode_parameters": {
@@ -125,15 +126,17 @@
           "dt_ms": 0.05
         },
         "calibration": {
+          "slab": "mean edge of the EP mesh",
           "start": "Niederer",
           "rtol": 0.02,
           "targets_mm_per_ms": {
-            "longitudinal": 0.6,
-            "transverse": 0.3
+            "longitudinal": 0.67,
+            "transverse": 0.3,
+            "normal": 0.17
           }
         },
         "durrer": {
-          "endocardial_cv_mm_per_ms": 2.0,
+          "endocardial_cv_mm_per_ms": 0.895,
           "max_height": 0.85,
           "anterior_point": "centroid of PV_ED.stl",
           "stimulus": {
@@ -312,39 +315,39 @@
         }
       },
       "provenance": {
-        "git_commit": "c957cbd9395d745b9f1c07f790126ae7f706b297",
+        "git_commit": "229486d510ed7bfec27fe5c7ccd3f0f12d2c0dff",
         "git_dirty": false,
         "versions": {
-          "simcardemsx": "0.3.0",
+          "simcardemsx": "0.5.0",
           "fenics-dolfinx": "0.11.0.post0",
-          "fenicsx-pulse": "0.13.1",
-          "fenicsx-beat": "0.16.0",
+          "fenicsx-pulse": "0.14.0",
+          "fenicsx-beat": "0.17.2",
           "gotranx": "2.11.0",
-          "crossbridge": "0.3.4",
-          "io4dolfinx": "1.3.0",
-          "numpy": "2.4.6",
+          "crossbridge": "0.8.0",
+          "io4dolfinx": "2.3.0",
+          "numpy": "2.5.5",
           "petsc4py": "3.25.1"
         },
         "n_ranks": 1,
-        "utc": "2026-11-30T12:03:29.197961+00:00"
+        "utc": "2026-12-15T21:08:46.520256+00:00"
       },
       "history": [
         {
-          "git_commit": "c957cbd9395d745b9f1c07f790126ae7f706b297",
+          "git_commit": "229486d510ed7bfec27fe5c7ccd3f0f12d2c0dff",
           "git_dirty": false,
           "versions": {
-            "simcardemsx": "0.3.0",
+            "simcardemsx": "0.5.0",
             "fenics-dolfinx": "0.11.0.post0",
-            "fenicsx-pulse": "0.13.1",
-            "fenicsx-beat": "0.16.0",
+            "fenicsx-pulse": "0.14.0",
+            "fenicsx-beat": "0.17.2",
             "gotranx": "2.11.0",
-            "crossbridge": "0.3.4",
-            "io4dolfinx": "1.3.0",
-            "numpy": "2.4.6",
+            "crossbridge": "0.8.0",
+            "io4dolfinx": "2.3.0",
+            "numpy": "2.5.5",
             "petsc4py": "3.25.1"
           },
           "n_ranks": 1,
-          "utc": "2026-11-30T11:40:26.110791+00:00"
+          "utc": "2026-12-15T20:46:26.111072+00:00"
         }
       ]
     }
@@ -358,5 +361,5 @@
     "--media-dir",
     "media"
   ],
-  "date": "2026-11-30T12:10:21+00:00"
+  "date": "2026-12-16T06:05:44+00:00"
 }
