@@ -542,7 +542,11 @@ def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
             "activation": activation_settings(ep_mode),
             "cell_scheme": EP_SCHEME,
             "splitting": EP_SPLITTING,
+            # Pulled back in the myocardium only: the valve plugs keep the reference M,
+            # since the P1 displacement folded a plug cell at 304 ms (J -0.0032), where the
+            # pulled-back tensor is negative definite (PulledBackConductivity's mask).
             "conductivity": "pulled_back",
+            "conductivity_mask": "myocardium",
             "conductivities": {
                 "name": "Niederer",
                 "units": "SI base units (S/m, 1/m)",
@@ -882,7 +886,8 @@ def make_ep_solver(
     and its conductivity.
 
     The PDE is built with the conductivity pulled back by the mechanics' displacement
-    (:class:`~simcardemsx.conductivity.PulledBackConductivity`), which the controller
+    (:class:`~simcardemsx.conductivity.PulledBackConductivity`) in the myocardium, and the
+    reference one in the valve plugs (``case.myocardium_mask``), which the controller
     updates; ``re-`` has no PDE, so its conductivity is ``None``.
 
     States, missing variables (the contraction states EP reads) and parameters have one
@@ -939,7 +944,9 @@ def make_ep_solver(
     conductivities = beat.conductivities.default_conductivities("Niederer")
     M = beat.conductivities.define_conductivity_tensor(f0=case.f0, **conductivities)
     C_m: float = (C_M_UF_PER_CM2 * beat.units.ureg("uF/cm**2")).to("uF/m**2").magnitude
-    conductivity = PulledBackConductivity(mesh, M) if ep != "re-" else None
+    conductivity = (
+        PulledBackConductivity(mesh, M, mask=case.myocardium_mask) if ep != "re-" else None
+    )
     pde = beat.MonodomainModel(
         time=dolfinx.fem.Constant(mesh, dolfinx.default_scalar_type(0.0)),
         mesh=mesh,
