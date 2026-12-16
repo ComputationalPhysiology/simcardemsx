@@ -25,10 +25,10 @@ EP runs on a mesh of its own (``ep_mesh.py``): the unloaded mechanics mesh refin
 ``--ep-refine`` times (default 2: about 28.6k nodes and 2.3 mm, against the mechanics'
 709 nodes), so the two are nested, with LDRB fibres on DG0 and ToR-ORd's endo, mid and epi
 layers. Each node runs its layer's cell type, from that type's steady state, and the
-conductivities are calibrated so that a plane wave travels at 0.6 mm/ms along the fibres
-and 0.3 across on beat's slab of cubes of the EP mesh's mean edge length (``cells.py``).
-The slab's mean edge is about 23 % longer than the EP mesh's, so the velocities hold on
-the slab; the BiV's own are not measured and likely higher. The monodomain model keeps
+orthotropic conductivities are calibrated so that a plane wave travels at 0.67, 0.30 and
+0.17 mm/ms along the fibres, the sheets and the sheet normal (Wang et al. (2021)) on beat's
+slab whose mean edge length is the EP mesh's (``cells.py``). The velocities hold on the
+slab; the BiV's own are not measured. The monodomain model keeps
 beat's consistent mass. EP is on P1 and by default (``--ep durrer``) activated by
 Durrer's endocardial sequence (beat's ``EndocardialActivation``, its anterior direction
 towards the pulmonary valve's centroid, :func:`pv_point`), which stimulates the PDE once

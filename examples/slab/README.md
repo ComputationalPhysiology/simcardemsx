@@ -18,8 +18,8 @@ by the displacement and colored by the active tension `Ta`, on one color range:
 ![v, cai, Ta and the stretch of the three splits, and their differences](media/splits.png)
 
 Made by `python3 compare_splits.py --overwrite --media` (400 ms, `--dt-mech 1`). The three
-runs ran at commit `625af15` and the media were drawn from them at `cdea06d`, both on a clean
-tree: `provenance.json` records each run's own provenance (`runs.<split>.provenance`, with
+runs ran and the media were drawn at commit `229486d`, on a clean tree, with the pulled-back
+conductivity and beat 0.17.2's CG and AMG for the PDE: `provenance.json` records each run's own provenance (`runs.<split>.provenance`, with
 `git_dirty: false`) beside its settings, and the drawing's (`provenance`), with the versions.
 **Computed locally, not by CI.**
 
