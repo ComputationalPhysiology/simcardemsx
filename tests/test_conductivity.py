@@ -84,6 +84,74 @@ def test_tensor_under_a_uniform_deformation():
     np.testing.assert_allclose(got, np.broadcast_to(expected, got.shape), rtol=1e-12, atol=1e-15)
 
 
+def _cell_tensors(mesh, M):
+    """``M`` at each cell's midpoint, shape ``(cells, 3, 3)``."""
+    T = dolfinx.fem.functionspace(mesh, ("DG", 0, (3, 3)))
+    out = dolfinx.fem.Function(T)
+    out.interpolate(dolfinx.fem.Expression(M, T.element.interpolation_points))
+    ncells = mesh.topology.index_map(mesh.topology.dim).size_local
+    return out.x.array[: ncells * 9].reshape(ncells, 3, 3)
+
+
+def _mask(mesh, where):
+    """DG0: 1 in the cells whose midpoint satisfies ``where``, 0 elsewhere."""
+    mask = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("DG", 0)))
+    mask.interpolate(lambda x: where(x).astype(float))
+    return mask
+
+
+def test_a_mask_keeps_the_reference_where_it_is_zero():
+    """Under a uniform deformation, the cells of mask 1 (x < 1/2) get ``J F^-1 M F^-T`` and
+    those of mask 0 the reference ``M``; a mask of 1 everywhere is no mask at all."""
+    mesh = _cube(2)
+    M, f0 = _reference_M(mesh)
+    f = f0.value
+    M0 = 0.1 * np.eye(3) + (0.3 - 0.1) * np.outer(f, f)
+    invF = np.linalg.inv(F_AFFINE)
+    pulled = np.linalg.det(F_AFFINE) * invF @ M0 @ invF.T
+
+    def deformed(pc):
+        pc.bind(_u(mesh), _pde(mesh, pc))
+        pc.update()
+        return _cell_tensors(mesh, pc.M)
+
+    mask = _mask(mesh, lambda x: x[0] < 0.5)
+    got = deformed(PulledBackConductivity(mesh, M, mask=mask))
+    ncells = got.shape[0]
+    inside = mask.x.array[:ncells] == 1.0
+    assert 0 < inside.sum() < ncells
+    np.testing.assert_allclose(
+        got[inside],
+        np.broadcast_to(pulled, got[inside].shape),
+        rtol=1e-12,
+        atol=1e-15,
+    )
+    np.testing.assert_allclose(
+        got[~inside],
+        np.broadcast_to(M0, got[~inside].shape),
+        rtol=1e-12,
+        atol=1e-15,
+    )
+
+    everywhere = deformed(PulledBackConductivity(mesh, M, mask=_mask(mesh, lambda x: x[0] > -1)))
+    np.testing.assert_allclose(
+        everywhere,
+        deformed(PulledBackConductivity(mesh, M)),
+        rtol=1e-14,
+        atol=1e-15,
+    )
+
+
+def test_a_mask_must_be_a_scalar_on_the_ep_mesh():
+    mesh = _cube(2)
+    M, _ = _reference_M(mesh)
+    with pytest.raises(ValueError, match="not on the EP mesh"):
+        PulledBackConductivity(mesh, M, mask=_mask(_cube(2), lambda x: x[0] < 0.5))
+    vector = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("DG", 0, (3,))))
+    with pytest.raises(ValueError, match="scalar"):
+        PulledBackConductivity(mesh, M, mask=vector)
+
+
 @pytest.mark.parametrize("solver", ["direct", "iterative"])
 def test_the_matrix_follows_the_displacement(solver):
     mesh = _cube()
