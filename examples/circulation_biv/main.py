@@ -131,8 +131,9 @@ The mesh, the circuit's operating point and the prestressed displacement are cac
 under ``meshes/``. The mesh is keyed only by whether it exists; delete that directory
 after changing its size. The operating point (``cache/circ_state.json`` and the
 prestress) records the fingerprint of its inputs in ``cache/operating_point.json``
-(:func:`operating_point_fingerprint`: the end-diastolic volumes, the period, the
-geometry, mechanics, circuit and initial-state settings, :data:`UNLOADING` among them),
+(:func:`operating_point_fingerprint`: the end-diastolic volumes, the mesh's coordinates
+as solved on, the period, the geometry, mechanics, circuit and initial-state settings,
+:data:`UNLOADING` among them),
 and a run that finds another fingerprint, or none, computes it again, so it needs no
 deleting; ``post.py`` refuses it instead. The EP mesh of each refinement level with its
 calibrated conductivities (``ep_r<n>/``) and the steady states (``cache/steady_states/``,
@@ -871,20 +872,35 @@ def sliding_base(geometry: pulse.HeartGeometry) -> Callable:
 # ---------------------------------------------------------------------------
 
 
+def mesh_digest(mesh: dolfinx.mesh.Mesh) -> str:
+    """The sha256 of the mesh's node coordinates in input order, to the nanometre (in
+    metres), as :func:`load_geometry` gives them: rotated and scaled.
+
+    The prestress is a vector field in the mesh's frame, so a mesh turned in another way
+    (cardiac-geometriesx 0.25.0's ``rotate`` turned this one half a revolution about z) has
+    the same volumes and settings but another prestress. Serial only, as the example."""
+    order = np.argsort(mesh.geometry.input_global_indices)
+    nm = np.rint(mesh.geometry.x[order] * 1e9).astype(np.int64)
+    return hashlib.sha256(nm.tobytes()).hexdigest()
+
+
 def operating_point_fingerprint(
     EDV: Mapping[str, float],
     run_settings: Mapping[str, Any],
+    mesh_sha256: str,
 ) -> str:
     """The fingerprint of what the cached operating point is computed from: the
-    end-diastolic volumes (mL, to 12 significant digits) and the settings the circuit's
-    limit cycle, the prestress and the fibres it carries read (the period, the geometry,
-    the mechanics, the circuit and the initial state, :data:`UNLOADING` among them).
+    end-diastolic volumes (mL, to 12 significant digits), the mesh as solved on
+    (``mesh_sha256``, :func:`mesh_digest`) and the settings the circuit's limit cycle, the
+    prestress and the fibres it carries read (the period, the geometry, the mechanics, the
+    circuit and the initial state, :data:`UNLOADING` among them).
 
     ``run_settings`` is :func:`settings`' or a ``config.resolved.toml`` read back, which
     give the same fingerprint.
     """
     inputs = {
         "EDV_mL": {c: float(f"{EDV[c] / mL:.12g}") for c in CHAMBERS},
+        "mesh_sha256": mesh_sha256,
         **{
             key: run_settings[key]
             for key in ("period_ms", "geometry", "mechanics", "circulation", "initial_state")
@@ -1681,7 +1697,7 @@ def main(argv: list[str] | None = None):
         f"Mesh end-diastolic volumes: LV {EDV['LV'] / mL:.1f} mL, RV {EDV['RV'] / mL:.1f} mL",
     )
 
-    fingerprint = operating_point_fingerprint(EDV, run_settings)
+    fingerprint = operating_point_fingerprint(EDV, run_settings, mesh_digest(geometry.mesh))
     if comm.rank == 0:
         discard_stale_operating_point(cachedir, fingerprint)
     comm.barrier()

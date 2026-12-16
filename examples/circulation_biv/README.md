@@ -211,7 +211,7 @@ The mesh, the circulation's operating point and the prestress are cached in
 `meshes/ukb_mean_ed_clipped/`, and each EP mesh with its calibration in `ep_r<n>/` there.
 Delete that folder after changing the mesh resolution. The operating point records the
 fingerprint of what it was computed from (`cache/operating_point.json`: the volumes, the
-heart rate, the material, the boundary conditions, how pulse unloads, ...), and a run
+mesh's coordinates as solved on, the heart rate, the material, the boundary conditions, how pulse unloads, ...), and a run
 computes it again when they change, a cache from pulse 0.11.1 included. The EP mesh
 records its LDRB angles and layer sizes, and a run refuses a cached one built with other
 ones, or one that is not nested in the unloaded mechanics mesh, naming the folder: delete
