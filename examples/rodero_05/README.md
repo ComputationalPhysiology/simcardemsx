@@ -27,8 +27,11 @@ tutorial](https://computationalphysiology.github.io/simcardemsx/reaction-eikonal
 ![The heart through the beat, coloured by the transmembrane potential](media/rodero_heart.gif)
 
 The heart is drawn base up, apex down, cut along the long axis through both ventricles and seen from the anterior side. One 800 ms beat of the default run (`--ep re+`, Durrer activation, `Tref` 7), computed
-locally on commit `0d49bf9` (a clean tree when it started; `media/provenance.json` records
-it and the drawing's), not by CI. The command was
+locally on commit `a27fa22`, the head of #43, whose `src/` and `examples/rodero_05/` are
+main's at `70bf2e5` (a clean tree; `media/provenance.json` records it and the drawing's),
+not by CI. EP sees the deformation through the conductivity pulled back in the myocardium
+(the valve plugs keep the reference one), and its PDE is solved with CG and AMG. The
+command was
 
 ```bash
 cd examples/rodero_05
@@ -40,17 +43,22 @@ python3 post.py --output-dir output/showcase --media --media-dir media
   reference volume of 84.7 mL to 70.0 mL and the RV from 71.8 mL to 65.6 mL, and the
   preload filled them from there. The first frames therefore show no contraction.
 - It reached `t_end` and Newton converged at every one of the 400 steps (2 to 6
-  iterations, mean 3.1); 14 steps needed one retry with a fresh preconditioner. det F
+  iterations, mean 3.2); 8 steps needed one retry with a fresh preconditioner. det F
   stayed positive (minimum 0.53).
 - Durrer activation takes 51.6 ms to cover the myocardium, starting at 130 ms, which
   matches the span of the case's local activation-time map over the same vertices
   (51.7 ms).
 - Both ventricles went through the five phases in order. LV: end-diastolic volume
   100.6 mL, end-systolic 64.0 mL, ejection fraction 36 %, peak pressure 98 mmHg. RV:
-  69.9 mL, 59.0 mL, 16 %, peak 26 mmHg.
-- The run took 4949 s (1.4 h) on one core: 674 s of set-up, nearly all of it the
-  settling, 4400 s of mechanics in the beat and 406 s in the cell models
+  69.9 mL, 59.0 mL, 16 %, peak 26 mmHg. The reference conductivity gave the same to these
+  digits.
+- The run took 4959 s (1.4 h) on one core: 658 s of set-up, nearly all of it the
+  settling, 4335 s of mechanics in the beat, 445 s in the cell models and 34 s in the PDE
   (`timings.json`).
+- The pulled-back conductivity is limited to the myocardium because the displacement it is
+  built from, interpolated to P1, folded a cell of valve plug 7 at 304 ms (J = -0.0032,
+  while the mechanics' own det F stayed above 0.52): there the tensor is negative
+  definite, `v` blew up inside the plug and the run failed.
 
 ![Pressure-volume loops](media/rodero_pv_loops.png)
 

@@ -21,8 +21,10 @@ unloaded state and turned half a revolution about the vertical axis. A sparse gr
 of the rest shape sits behind each half. A frame is drawn every 10 ms.
 
 One 1000 ms beat of the default run (`--ep durrer`, `--ep-refine 2`, `--tref 3`), computed
-locally on commit `c957cbd` with pulse 0.13.1 (a clean tree; `media/provenance.json`
-records it and the drawing's) with `--ep-threads 4`, not by CI. The command was
+locally on commit `229486d` with pulse 0.14.0 and beat 0.17.2 (a clean tree;
+`media/provenance.json` records it and the drawing's) with `--ep-threads 4`, not by CI. EP
+sees the deformation through the pulled-back conductivity, and its PDE is solved with CG and
+AMG. The command was
 
 ```bash
 cd examples/circulation_biv
@@ -30,27 +32,30 @@ python3 main.py --ep-threads 4 --outdir output/showcase
 python3 post.py --output-dir output/showcase --media --media-dir media
 ```
 
-- It reached `t_end` and Newton converged at every one of the 500 steps (2 to 4
-  iterations, mean 2.2).
-- Durrer activation takes 54.8 ms to cover the EP mesh, with a median activation time of
-  25.4 ms (`post.py` measures both from the saved `v`).
-- LV: end-diastolic volume 126.1 mL, end-systolic 57.2 mL, a volume range of 68.8 mL
-  (55 % of the end-diastolic volume), peak pressure 110.2 mmHg at 192 ms. The aortic
-  valve is open from 68 to 224 ms and 66.5 mL is ejected. The largest `p_LV - p_AR_SYS`
-  is 5.2 mmHg.
-- RV: 109.2 mL, 52.3 mL, a range of 57.0 mL (52 %), peak 25.4 mmHg at 104 ms. The pulmonary
-  valve is open from 64 to 210 ms and 51.6 mL is ejected. The largest margin is 5.4 mmHg.
-- The total blood volume is conserved to a relative drift of at most 1.3e-11.
-- The mean active tension peaks at 87 kPa and is 0.05 kPa at rest.
-- EP mesh: 28 629 nodes and 139 904 cells, with a mean edge length of 2.32 mm, against
-  the mechanics mesh's 709 nodes. The calibrated conductivities (`summary.json`'s
-  `ep_mesh`) give a plane wave 0.601 mm/ms along the fibres and 0.301 across on the
-  calibration slab, against targets of 0.6 and 0.3 (the velocities on the BiV itself are
-  not measured; see the set-up).
-- The run took 1426 s on one process with four threads in the cell step: 44 s of set-up,
-  364 s in the cell models, 174 s in the monodomain PDE and 660 s in the mechanics
-  (`timings.json`). Tests ran beside it for part of the run, so these times are inflated;
-  the earlier showcase, run alone, took 1266 s.
+- It reached `t_end` and Newton converged at every one of the 500 steps (2 to 5
+  iterations, mean 2.3).
+- Durrer activation takes 88.0 ms to cover the EP mesh, with a median activation time of
+  41.4 ms (`post.py` measures both from the saved `v`). The QRS of the pseudo-ECG lasts
+  75 ms, against the 100 ms Wang et al. (2021) report for these conduction settings.
+- LV: end-diastolic volume 125.9 mL, end-systolic 57.4 mL, a volume range of 68.5 mL
+  (54 % of the end-diastolic volume), peak pressure 109.6 mmHg at 208 ms. The aortic
+  valve is open from 82 to 238 ms and 66.4 mL is ejected. The largest `p_LV - p_AR_SYS`
+  is 5.1 mmHg.
+- RV: 108.9 mL, 52.4 mL, a range of 56.5 mL (52 %), peak 25.2 mmHg at 126 ms. The
+  pulmonary valve is open from 82 to 230 ms and 52.8 mL is ejected. The largest margin is
+  5.2 mmHg.
+- The total blood volume is conserved to a relative drift of at most 4.0e-12.
+- The mean active tension peaks at 86 kPa and is 0.05 kPa at rest.
+- EP mesh: 28 629 nodes and 139 904 cells, with a mean edge length of 2.39 mm, against
+  the mechanics mesh's 709 nodes. The calibrated orthotropic conductivities
+  (`summary.json`'s `ep_mesh`) give a plane wave 0.670 mm/ms along the fibres, 0.300
+  along the sheets and 0.169 along the sheet normal on the calibration slab, against
+  targets of 0.67, 0.30 and 0.17 (the velocities on the BiV itself are not measured; see
+  the set-up).
+- The run took 1381 s on one process with four threads in the cell step: 41 s of set-up,
+  289 s in the cell models, 288 s in the monodomain PDE (with the conductivity's update,
+  which reassembles the PDE matrix every mechanics step) and 549 s in the mechanics
+  (`timings.json`). The slab's runs shared the machine for its first minutes.
 
 ![Pressure-volume loops, pressures, volumes and tension](media/biv_pv_loops.png)
 
@@ -121,15 +126,16 @@ by a hair in the LV (4.999 mmHg) and by 0.24 mmHg in the RV (4.756).
    slab's default (`examples/odefiles/composed.py`). Every node starts from the steady
    state of its cell type, paced for 200 beats at 1000 ms with the unsplit model (cached
    under `meshes/ukb_mean_ed_clipped/cache/`).
-6. **Conductivities**: calibrated so that a plane wave travels at 0.6 mm/ms along the
-   fibres and 0.3 across, to 2 %, on beat's calibration slab of cubes whose side h is the
-   EP mesh's mean edge length, 2.32 mm. The inputs and the result are in
-   `ep_r<n>/calibration.json`. The velocities hold on that slab, not on the BiV: the
-   slab's mean edge is about 23 % longer than the EP mesh's, and at this resolution the
-   velocity depends strongly on the mesh size, so the BiV's own velocities, which are not
-   measured, are likely higher.
+6. **Conductivities**: orthotropic, calibrated so that a plane wave travels at 0.67 mm/ms
+   along the fibres, 0.30 along the sheets and 0.17 along the sheet normal, to 2 %, the
+   velocities of Wang et al. (2021, Europace 23:i143), who use the same cell model. The
+   calibration slab has the EP mesh's mean edge length (2.39 mm; its cubes are 1.95 mm, as
+   their diagonals lengthen the mean edge), since at this resolution the velocity depends
+   strongly on the mesh size. The inputs and the result are in
+   `ep_r<n>/calibration.json`.
 7. **Activation**: Durrer's endocardial sequence (beat's `EndocardialActivation`, with its
-   root sites, an endocardial velocity of 2 mm/ms and a height of 0.85), stimulating the
+   root sites, a height of 0.85, and the endocardial velocity of Wang et al. (2021),
+   0.895 mm/ms, which they calibrated to a QRS of 100 ms), stimulating the
    monodomain PDE once per beat. The anterior direction of beat's heart frame points at
    the centroid of the pulmonary valve (`PV_ED.stl`). `--ep synchronous`, `re+` and `re-`
    are the alternatives, below.
@@ -154,12 +160,12 @@ nodes.
 the numpy cell step the PDE is about 3 % of EP's time (5 against 167 ms per step in a
 probe), so lumping it would gain little, and it would move the calibrated velocities,
 which are measured under the consistent mass. With the C step on four threads the PDE is
-a larger share: in the showcase run it took 174 s against 364 s in the cell models, about
-a third of EP's time. `v` undershoots ahead of the wave front, and on a mesh this coarse
+a larger share: in the showcase run it took 288 s against 289 s in the cell models, half
+of EP's time, since the pulled-back conductivity reassembles the PDE matrix every
+mechanics step. `v` undershoots ahead of the wave front, and on a mesh this coarse
 the consistent mass is the likely cause. In this run the lowest `v` over the EP nodes,
-over the first 100 ms, is -118.9 mV at 54 ms at a node that has not yet fired, against a
-resting potential of about -89.8 mV (from -89.88 to -89.63 mV over the nodes): 29 mV
-below rest.
+over the first 100 ms, is -117.4 mV at 86 ms, against a resting potential of about
+-89.8 mV (from -89.88 to -89.63 mV over the nodes): 28 mV below rest.
 
 **What is checked.** `post.py` draws what crosses (`biv_transfer.png`: `S` on the EP mesh
 beside what the backend received, and the stretch EP holds beside the mechanics'), and
@@ -210,7 +216,7 @@ The mesh, the circulation's operating point and the prestress are cached in
 `meshes/ukb_mean_ed_clipped/`, and each EP mesh with its calibration in `ep_r<n>/` there.
 Delete that folder after changing the mesh resolution. The operating point records the
 fingerprint of what it was computed from (`cache/operating_point.json`: the volumes, the
-heart rate, the material, the boundary conditions, how pulse unloads, ...), and a run
+mesh's coordinates as solved on, the heart rate, the material, the boundary conditions, how pulse unloads, ...), and a run
 computes it again when they change, a cache from pulse 0.11.1 included. The EP mesh
 records its LDRB angles and layer sizes, and a run refuses a cached one built with other
 ones, or one that is not nested in the unloaded mechanics mesh, naming the folder: delete

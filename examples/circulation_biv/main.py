@@ -25,10 +25,10 @@ EP runs on a mesh of its own (``ep_mesh.py``): the unloaded mechanics mesh refin
 ``--ep-refine`` times (default 2: about 28.6k nodes and 2.3 mm, against the mechanics'
 709 nodes), so the two are nested, with LDRB fibres on DG0 and ToR-ORd's endo, mid and epi
 layers. Each node runs its layer's cell type, from that type's steady state, and the
-conductivities are calibrated so that a plane wave travels at 0.6 mm/ms along the fibres
-and 0.3 across on beat's slab of cubes of the EP mesh's mean edge length (``cells.py``).
-The slab's mean edge is about 23 % longer than the EP mesh's, so the velocities hold on
-the slab; the BiV's own are not measured and likely higher. The monodomain model keeps
+orthotropic conductivities are calibrated so that a plane wave travels at 0.67, 0.30 and
+0.17 mm/ms along the fibres, the sheets and the sheet normal (Wang et al. (2021)) on beat's
+slab whose mean edge length is the EP mesh's (``cells.py``). The velocities hold on the
+slab; the BiV's own are not measured. The monodomain model keeps
 beat's consistent mass. EP is on P1 and by default (``--ep durrer``) activated by
 Durrer's endocardial sequence (beat's ``EndocardialActivation``, its anterior direction
 towards the pulmonary valve's centroid, :func:`pv_point`), which stimulates the PDE once
@@ -131,8 +131,9 @@ The mesh, the circuit's operating point and the prestressed displacement are cac
 under ``meshes/``. The mesh is keyed only by whether it exists; delete that directory
 after changing its size. The operating point (``cache/circ_state.json`` and the
 prestress) records the fingerprint of its inputs in ``cache/operating_point.json``
-(:func:`operating_point_fingerprint`: the end-diastolic volumes, the period, the
-geometry, mechanics, circuit and initial-state settings, :data:`UNLOADING` among them),
+(:func:`operating_point_fingerprint`: the end-diastolic volumes, the mesh's coordinates
+as solved on, the period, the geometry, mechanics, circuit and initial-state settings,
+:data:`UNLOADING` among them),
 and a run that finds another fingerprint, or none, computes it again, so it needs no
 deleting; ``post.py`` refuses it instead. The EP mesh of each refinement level with its
 calibrated conductivities (``ep_r<n>/``) and the steady states (``cache/steady_states/``,
@@ -295,9 +296,12 @@ EP_MODES = ("durrer", "synchronous", "re+", "re-")
 #: mesh, along its own LDRB fibres rather than the mechanics' cell averages, so the span
 #: differs; post.py measures the one it gets (``total_activation_ms``).
 CV_F = 0.29
-#: ``--ep durrer``: beat's defaults for the endocardial wave (mm/ms) and the height of the
+#: ``--ep durrer``: the speed of the fast endocardial layer (mm/ms) and the height of the
 #: heart frame (0 at the apex, 1 at the base) up to which the endocardium is stimulated.
-ENDOCARDIAL_CV = 2.0
+#: The speed is Wang et al. (2021, Europace 23:i143)'s 89.5 cm/s, which they calibrated to
+#: a simulated QRS of 100 ms with ToR-ORd + Land; beat's default, 2 mm/ms, gave a pseudo-ECG
+#: QRS of about 50 ms here. The height is beat's default.
+ENDOCARDIAL_CV = 0.895
 ENDOCARDIAL_MAX_HEIGHT = 0.85
 DT_EP = 0.05  # ms
 EP_REFINE = 2  # the default of --ep-refine
@@ -579,13 +583,18 @@ def model_settings() -> dict[str, Any]:
             # Each cell type's state at the end of this many beats of the unsplit composed
             # model at lambda = 1, from its initial states (cells.steady_states).
             "steady_state": {"beats": 200, "bcl_ms": PERIOD, "dt_ms": DT_EP},
-            # Conductivities scaled from Niederer's until plane waves along and across the
-            # fibres travel at these velocities within rtol, on a slab of the EP mesh's mean
-            # edge length, with the endocardial cell's steady state and the run's dt
+            # Orthotropic conductivities scaled from Niederer's (the sheet normal's starting
+            # from the sheets') until plane waves travel at Wang et al. (2021)'s velocities
+            # along the fibres, the sheets and the sheet normal (67, 30 and 17 cm/s) within
+            # rtol, on a slab whose mean edge length is the EP mesh's
+            # (cells.calibration_slab_dx: its cubes are smaller than that edge, since their
+            # diagonals lengthen the slab's mean edge), with the endocardial cell's steady
+            # state and the run's dt
             # (cells.calibrate). Its chi and C_m are Niederer's 1400 /cm and beat's
             # 1 uF/cm^2, the chi and C_m below.
             "calibration": {
-                "targets_mm_per_ms": {"longitudinal": 0.6, "transverse": 0.3},
+                "slab": "mean edge of the EP mesh",
+                "targets_mm_per_ms": {"longitudinal": 0.67, "transverse": 0.3, "normal": 0.17},
                 "start": "Niederer",
                 "rtol": 0.02,
             },
@@ -863,20 +872,35 @@ def sliding_base(geometry: pulse.HeartGeometry) -> Callable:
 # ---------------------------------------------------------------------------
 
 
+def mesh_digest(mesh: dolfinx.mesh.Mesh) -> str:
+    """The sha256 of the mesh's node coordinates in input order, to the nanometre (in
+    metres), as :func:`load_geometry` gives them: rotated and scaled.
+
+    The prestress is a vector field in the mesh's frame, so a mesh turned in another way
+    (cardiac-geometriesx 0.25.0's ``rotate`` turned this one half a revolution about z) has
+    the same volumes and settings but another prestress. Serial only, as the example."""
+    order = np.argsort(mesh.geometry.input_global_indices)
+    nm = np.rint(mesh.geometry.x[order] * 1e9).astype(np.int64)
+    return hashlib.sha256(nm.tobytes()).hexdigest()
+
+
 def operating_point_fingerprint(
     EDV: Mapping[str, float],
     run_settings: Mapping[str, Any],
+    mesh_sha256: str,
 ) -> str:
     """The fingerprint of what the cached operating point is computed from: the
-    end-diastolic volumes (mL, to 12 significant digits) and the settings the circuit's
-    limit cycle, the prestress and the fibres it carries read (the period, the geometry,
-    the mechanics, the circuit and the initial state, :data:`UNLOADING` among them).
+    end-diastolic volumes (mL, to 12 significant digits), the mesh as solved on
+    (``mesh_sha256``, :func:`mesh_digest`) and the settings the circuit's limit cycle, the
+    prestress and the fibres it carries read (the period, the geometry, the mechanics, the
+    circuit and the initial state, :data:`UNLOADING` among them).
 
     ``run_settings`` is :func:`settings`' or a ``config.resolved.toml`` read back, which
     give the same fingerprint.
     """
     inputs = {
         "EDV_mL": {c: float(f"{EDV[c] / mL:.12g}") for c in CHAMBERS},
+        "mesh_sha256": mesh_sha256,
         **{
             key: run_settings[key]
             for key in ("period_ms", "geometry", "mechanics", "circulation", "initial_state")
@@ -1314,7 +1338,8 @@ def make_ep_solver(
     cell types ``ep.celltype``), and so do the missing variables: the transfer plan writes
     ``lmbda`` and the backend's outputs back into these arrays in place, and they differ
     between points. ``conductivities`` are the calibration's (``g_il``, ``g_it``,
-    ``g_el``, ``g_et`` in S/m and ``chi`` in 1/m, SI base units), along ``ep.f0``. The
+    ``g_el``, ``g_et`` and, for an orthotropic tensor, ``g_in``, ``g_en`` in S/m and
+    ``chi`` in 1/m, SI base units), along ``ep.f0``, ``ep.s0`` and ``ep.n0``. The
     mass matrix is beat's consistent one, as the calibration measured under.
 
     ``activation`` (a ``beat.activation_sequence.EndocardialActivation``) adds its
@@ -1334,6 +1359,8 @@ def make_ep_solver(
     C_m: pint.registry.Quantity = ep_settings["C_m_uF_per_mm2"] * ureg("uF/mm**2")
     M = beat.conductivities.define_conductivity_tensor(
         f0=ep.f0,
+        s0=ep.s0,
+        n0=ep.n0,
         **{
             name: ureg.Quantity(value, "1/m" if name == "chi" else "S/m")
             for name, value in conductivities.items()
@@ -1670,7 +1697,7 @@ def main(argv: list[str] | None = None):
         f"Mesh end-diastolic volumes: LV {EDV['LV'] / mL:.1f} mL, RV {EDV['RV'] / mL:.1f} mL",
     )
 
-    fingerprint = operating_point_fingerprint(EDV, run_settings)
+    fingerprint = operating_point_fingerprint(EDV, run_settings, mesh_digest(geometry.mesh))
     if comm.rank == 0:
         discard_stale_operating_point(cachedir, fingerprint)
     comm.barrier()
@@ -1732,7 +1759,7 @@ def main(argv: list[str] | None = None):
         steady[cells.CELLTYPES["endo"]],
         h_mm=ep.metadata["h_mm"],
         dt_ms=run_settings["dt_ep"],
-        targets_mm_per_ms=(targets["longitudinal"], targets["transverse"]),
+        targets_mm_per_ms=(targets["longitudinal"], targets["transverse"], targets["normal"]),
         rtol=calibration_settings["rtol"],
         start=calibration_settings["start"],
         path=ep_mesh_folder(args.ep_refine) / CALIBRATION_FILE,

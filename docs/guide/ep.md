@@ -47,6 +47,14 @@ mesh) and has beat reassemble the PDE matrix (`update_matrix()`, beat 0.17.1). I
 required when the EP solver has a PDE and refused when it has none (R-E−). Code that
 changes the displacement outside `step()` calls `controller.conductivity.update()` itself.
 
+The P1 displacement can fold a cell (`J <= 0`) where the mechanics' own displacement does
+not, in a cell that a curved higher-order displacement distorts strongly. The tensor,
+`cof(F)ᵀ M cof(F) / J`, then grows without bound as `J` falls to 0 and is negative
+definite below it, which blows up `v`. `PulledBackConductivity(ep_mesh, M, mask=...)`
+pulls back only where a scalar field on the EP mesh is 1 and keeps the reference `M`
+where it is 0. `rodero_05` passes its myocardium indicator, so its valve plugs, where a
+cell folded at 304 ms, keep the reference conductivity.
+
 To look at the influence of the pull-back, build a
 `simcardemsx.conductivity.ReferenceConductivity(ep_mesh, M)` instead and pass it the same
 way. Its `M` is the `M` given and its `update()` does nothing, so EP keeps the reference

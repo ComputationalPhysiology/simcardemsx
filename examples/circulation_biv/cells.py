@@ -134,6 +134,39 @@ def states_by_name(full_states: np.ndarray, full_model, module) -> np.ndarray:
 NOT_READ_BY_EP = ("Tref",)
 
 
+def calibration_slab_dx(h_mm: float) -> float:
+    """The cube side of beat's calibration slab whose mean edge length is ``h_mm``.
+
+    ``calibrate_conductivities`` measures on a slab of cubes of side ``dx``
+    (``beat.conduction_velocity.measure_conduction_velocity``: ``get_3D_slab_mesh(comm,
+    dx, max(10 mm, 10 dx), 2 dx, 2 dx)``), each cut into six tetrahedra, whose face and
+    body diagonals make the slab's mean edge about 1.23 ``dx``. At ``dx`` = the EP
+    mesh's mean edge, the slab was 23 % coarser than the mesh it calibrates for; on
+    meshes this coarse the measured velocity falls with the mesh size, so the
+    conductivities came out too large and the EP mesh conducted faster than the targets.
+    This finds ``dx`` by fixed-point iteration on the slab's own mean edge.
+    """
+    from mpi4py import MPI
+
+    from beat.geometry import get_3D_slab_mesh
+
+    from .ep_mesh import mean_edge_length
+
+    def mean_edge(dx: float) -> float:
+        length = max(10.0, 10.0 * dx)
+        return mean_edge_length(get_3D_slab_mesh(MPI.COMM_SELF, dx, length, 2.0 * dx, 2.0 * dx))
+
+    dx = h_mm
+    for _ in range(50):
+        new = dx * h_mm / mean_edge(dx)
+        if abs(new - dx) <= 1e-12 * h_mm:
+            break
+        dx = new
+    if abs(mean_edge(dx) - h_mm) > 0.01 * h_mm:
+        raise RuntimeError(f"no calibration slab has a mean edge of {h_mm} mm")
+    return dx
+
+
 def calibration_inputs(
     values,
     endo_states,
@@ -143,6 +176,7 @@ def calibration_inputs(
     *,
     rtol: float,
     start: str,
+    slab_dx_mm: float,
 ) -> dict:
     """What :func:`calibrate`'s result depends on, as plain JSON values: ``values``
     without :data:`NOT_READ_BY_EP`, and the rest as given."""
@@ -150,6 +184,7 @@ def calibration_inputs(
         "values": {k: float(v) for k, v in values.items() if k not in NOT_READ_BY_EP},
         "endo_states": [float(x) for x in np.asarray(endo_states).ravel()],
         "h_mm": float(h_mm),
+        "slab_dx_mm": float(slab_dx_mm),
         "dt_ms": float(dt_ms),
         "targets_mm_per_ms": [float(x) for x in targets_mm_per_ms],
         "rtol": float(rtol),
@@ -164,18 +199,20 @@ def calibrate(
     *,
     h_mm: float,
     dt_ms: float,
-    targets_mm_per_ms: tuple[float, float],
+    targets_mm_per_ms: tuple[float, float, float],
     rtol: float,
     start: str,
     path: Path,
 ) -> dict:
-    """Conductivities that give a plane wave the target velocities along and across the
-    fibres within ``rtol`` (``beat.conduction_velocity.calibrate_conductivities``, starting
-    from ``beat.conductivities.default_conductivities(start)``), measured on a slab of mesh
-    size ``h_mm`` with the endocardial cell.
+    """Orthotropic conductivities that give a plane wave the target velocities along the
+    fibres, the sheets and the sheet normal (``targets_mm_per_ms``, in that order) within
+    ``rtol`` (``beat.conduction_velocity.calibrate_conductivities``, starting
+    from ``beat.conductivities.default_conductivities(start)``), measured with the
+    endocardial cell on a slab whose mean edge length is ``h_mm``, the EP mesh's
+    (:func:`calibration_slab_dx`).
 
     Written to ``path`` and returned as ``{"conductivities", "velocities_mm_per_ms",
-    "scales", "h_mm"}``, the conductivities as floats in SI base units. An existing
+    "scales", "h_mm", "slab_dx_mm"}``, the conductivities as floats in SI base units. An existing
     ``path`` holds a ``fingerprint`` of the inputs (:func:`calibration_inputs`: the cell
     values but :data:`NOT_READ_BY_EP`, the endocardial states, ``h_mm``, ``dt_ms``, the
     targets, ``rtol`` and ``start``), beside them under ``inputs``. A ``path`` with the
@@ -185,6 +222,7 @@ def calibrate(
     renamed, so a concurrent run never reads it half written.
     """
     path = Path(path)
+    slab_dx = calibration_slab_dx(h_mm)
     inputs = calibration_inputs(
         values,
         endo_states,
@@ -193,6 +231,7 @@ def calibrate(
         targets_mm_per_ms,
         rtol=rtol,
         start=start,
+        slab_dx_mm=slab_dx,
     )
     fingerprint = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     if path.is_file():
@@ -211,7 +250,7 @@ def calibrate(
         init_states=endo_states,
         parameters=parameters,
         v_index=model.state["v"],
-        dx=h_mm,
+        dx=slab_dx,
         dt=dt_ms,
     )
     out = {
@@ -221,6 +260,7 @@ def calibrate(
         "velocities_mm_per_ms": {k: float(v) for k, v in result.velocities.items()},
         "scales": {k: float(v) for k, v in result.scales.items()},
         "h_mm": float(h_mm),
+        "slab_dx_mm": float(slab_dx),
         "fingerprint": fingerprint,
         "inputs": inputs,
     }

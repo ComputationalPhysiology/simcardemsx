@@ -620,6 +620,8 @@ def _tiny_case(ep_module, lat):
     mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
     f0 = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("DG", 0, (3,))))
     f0.x.array[:] = np.tile([1.0, 0.0, 0.0], f0.x.array.size // 3)
+    myocardium_mask = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("DG", 0)))
+    myocardium_mask.x.array[:] = 1.0
     names = {*ep_module.state, *ep_module.missing}
     steady = {
         name: float(ep_module.init_state_values()[ep_module.state[name]])
@@ -633,6 +635,7 @@ def _tiny_case(ep_module, lat):
         initial_states={c: steady for c in case_module.CELLTYPES},
         lat_ms=lat,
         f0=f0,
+        myocardium_mask=myocardium_mask,
         ep_scales={},
     )
 
@@ -669,6 +672,8 @@ def test_re_takes_the_given_activation_time(split_modules):
     with_pde, with_conductivity = rodero.make_ep_solver(case, ep_module, {}, "re+", t_a=t_a)
     assert with_pde.pde is not None
     assert isinstance(with_conductivity, PulledBackConductivity)
+    # pulled back in the myocardium only: the valve plugs keep the reference M
+    assert with_conductivity.mask is case.myocardium_mask
     plain, plain_conductivity = rodero.make_ep_solver(case, ep_module, {}, "lat-stimulus")
     assert isinstance(plain_conductivity, PulledBackConductivity)
     assert not isinstance(plain.ode, FootCurrentODESolver)
@@ -706,9 +711,11 @@ def test_re_fires_again_after_one_period(split_modules):
 def test_the_pulled_back_conductivity_is_physics(fake_case):
     physics = _physics(fake_case)
     assert physics["ep"]["conductivity"] == "pulled_back"
-    without = copy.deepcopy(physics)
-    del without["ep"]["conductivity"]
-    assert physics_hash(without) != physics_hash(physics)
+    assert physics["ep"]["conductivity_mask"] == "myocardium"
+    for key in ("conductivity", "conductivity_mask"):
+        without = copy.deepcopy(physics)
+        del without["ep"][key]
+        assert physics_hash(without) != physics_hash(physics)
 
 
 def test_physics_records_the_ep_numerics(fake_case):

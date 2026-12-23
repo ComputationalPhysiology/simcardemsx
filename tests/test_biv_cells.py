@@ -90,7 +90,13 @@ def test_states_by_name_takes_shared_states():
 
 
 #: :func:`cells.calibrate`'s keywords in these tests, the BiV's own settings
-CALIBRATION = dict(h_mm=2.0, dt_ms=0.05, targets_mm_per_ms=(0.6, 0.3), rtol=0.02, start="Niederer")
+CALIBRATION = dict(
+    h_mm=2.0,
+    dt_ms=0.05,
+    targets_mm_per_ms=(0.6, 0.3, 0.17),
+    rtol=0.02,
+    start="Niederer",
+)
 
 
 def _inputs(values=None, **changes):
@@ -103,7 +109,27 @@ def _inputs(values=None, **changes):
         kw["targets_mm_per_ms"],
         rtol=kw["rtol"],
         start=kw["start"],
+        slab_dx_mm=cells.calibration_slab_dx(kw["h_mm"]),
     )
+
+
+@pytest.mark.parametrize("h_mm", [1.0, 2.320491218216898, 3.0])
+def test_calibration_slab_has_the_mesh_s_mean_edge(h_mm):
+    """beat's slab built at the returned side has the EP mesh's mean edge, not 1.23 times
+    it, as a slab of cubes of side h_mm has."""
+    from mpi4py import MPI
+
+    from beat.geometry import get_3D_slab_mesh
+
+    ep_mesh = importlib.import_module("circulation_biv.ep_mesh")
+
+    def slab(dx):
+        return get_3D_slab_mesh(MPI.COMM_SELF, dx, max(10.0, 10.0 * dx), 2 * dx, 2 * dx)
+
+    dx = cells.calibration_slab_dx(h_mm)
+    assert ep_mesh.mean_edge_length(slab(dx)) == pytest.approx(h_mm, rel=1e-3)
+    assert ep_mesh.mean_edge_length(slab(h_mm)) > 1.2 * h_mm
+    assert dx < h_mm
 
 
 def test_calibrate_reads_its_cache(monkeypatch, tmp_path):
@@ -163,14 +189,15 @@ def test_calibration_fingerprint_leaves_out_tref_only():
 
 
 def test_calibrate_takes_rtol_and_start_and_writes_atomically(monkeypatch, tmp_path):
-    """beat is given the settings' ``rtol`` and starting conductivities, and the file is
-    renamed into place from a temporary file in its own folder, which is gone after."""
+    """beat is given the three targets (fibres, sheets, sheet normal), the settings'
+    ``rtol`` and starting conductivities, and the file is renamed into place from a
+    temporary file in its own folder, which is gone after."""
     from beat.conductivities import default_conductivities
 
-    seen = {}
+    seen: dict = {}
 
     def fake(*a, **k):
-        seen.update(k)
+        seen.update(k, targets=a)
         return SimpleNamespace(conductivities={}, velocities={}, scales={})
 
     monkeypatch.setattr(cells, "calibrate_conductivities", fake)
@@ -185,6 +212,8 @@ def test_calibrate_takes_rtol_and_start_and_writes_atomically(monkeypatch, tmp_p
     path = tmp_path / "calibration.json"
     settings = {**CALIBRATION, "rtol": 0.05, "start": "Bishop"}
     cells.calibrate(_fhn(), {}, np.zeros(2), **settings, path=path)
+    assert seen["targets"] == (0.6, 0.3, 0.17)
+    assert seen["dx"] == cells.calibration_slab_dx(settings["h_mm"]) < settings["h_mm"]
     assert seen["rtol"] == 0.05
     assert seen["conductivities"] == default_conductivities("Bishop")
     assert [(src.parent, dst) for src, dst in replaced] == [(tmp_path, path)]

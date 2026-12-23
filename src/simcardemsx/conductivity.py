@@ -16,6 +16,14 @@ quadrature degree of ``J F^-1 M F^-T`` is 13 with DG0 fibres and 15 with DG1 whe
 is P2, against 0 and 2 for the reference form, because ``inv(F)`` divides by ``det(F)``.
 With P1 ``d``, ``F`` is constant in each cell.
 
+That P1 ``d`` can fold a cell (``J <= 0``) where the mechanics' own displacement does not,
+in a cell that a curved higher-order displacement distorts strongly. ``J F^-1 M F^-T`` is
+``cof(F)^T M cof(F) / J``: it grows without bound as ``J`` falls to 0, and is negative
+definite, anti-diffusion, for ``J < 0``, which blows ``v`` up. In ``rodero_05`` that
+happened in a valve plug, not myocardium, at 304 ms (``J`` -0.0032 of the P1 ``d`` there,
+while the P2 displacement's det F stayed above 0.52 everywhere). A ``mask`` therefore
+limits the pull-back to where it is given (1) and keeps the reference ``M`` elsewhere (0).
+
 :class:`ReferenceConductivity` keeps the reference ``M`` whatever the displacement, with the
 same interface, so that the influence of the pull-back can be looked at by running the
 same problem both ways.
@@ -45,6 +53,11 @@ class PulledBackConductivity:
         The EP mesh.
     M
         The conductivity tensor on the reference configuration (or a scalar).
+    mask
+        Where to pull back: a scalar ``Function`` on ``ep_mesh``, 1 where ``M`` is pulled
+        back and 0 where it is kept, such as a DG0 indicator of the myocardium, which
+        keeps the reference ``M`` in tissue that is not myocardium (valve plugs). By
+        default None: everywhere.
 
     Attributes
     ----------
@@ -52,8 +65,11 @@ class PulledBackConductivity:
         Vector P1 ``Function`` on ``ep_mesh`` (``"ep_displacement"``), zero at first.
     reference
         The ``M`` given.
+    mask
+        The ``mask`` given.
     M
-        ``J F^-1 M F^-T``, with ``F = I + grad(displacement)``.
+        ``J F^-1 M F^-T``, with ``F = I + grad(displacement)``; with a ``mask``,
+        ``mask J F^-1 M F^-T + (1 - mask) M``.
     namespace
         ``"conductivity"``, the component's key in a checkpoint. It has no Functions:
         the displacement is rebuilt from the mechanics' ``u`` by :meth:`update`.
@@ -61,18 +77,36 @@ class PulledBackConductivity:
 
     namespace = "conductivity"
 
-    def __init__(self, ep_mesh: dolfinx.mesh.Mesh, M: ufl.core.expr.Expr | float) -> None:
+    def __init__(
+        self,
+        ep_mesh: dolfinx.mesh.Mesh,
+        M: ufl.core.expr.Expr | float,
+        mask: dolfinx.fem.Function | None = None,
+    ) -> None:
+        """Raises ``ValueError`` if ``mask`` is not a scalar ``Function`` on ``ep_mesh``."""
         self.ep_mesh = ep_mesh
         gdim = ep_mesh.geometry.dim
         V = dolfinx.fem.functionspace(ep_mesh, ("Lagrange", 1, (gdim,)))
         self.displacement = dolfinx.fem.Function(V, name="ep_displacement")
         self.reference = M
+        self.mask = mask
         F = ufl.Identity(gdim) + ufl.grad(self.displacement)
         invF = ufl.inv(F)
-        self.M = ufl.det(F) * invF * M * invF.T
+        pulled_back = ufl.det(F) * invF * M * invF.T
         self._operator: TransferOperator | None = None
         self._u: dolfinx.fem.Function | None = None
         self._pde: beat.base_model.BaseModel | None = None
+        if mask is None:
+            self.M = pulled_back
+            return
+        if mask.function_space.mesh is not ep_mesh:
+            raise ValueError("The mask is not on the EP mesh this conductivity is built on")
+        if tuple(mask.function_space.element.value_shape) != ():
+            raise ValueError(
+                f"The mask must be a scalar field, not shape "
+                f"{tuple(mask.function_space.element.value_shape)}",
+            )
+        self.M = mask * pulled_back + (1 - mask) * M
 
     def bind(self, u: dolfinx.fem.Function, pde: beat.base_model.BaseModel) -> None:
         """Take the displacement from ``u`` and the PDE whose matrix to reassemble.
