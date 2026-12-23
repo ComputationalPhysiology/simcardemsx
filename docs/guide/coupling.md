@@ -98,6 +98,37 @@ so it needs `SL_ref`.
 The hand-ported Land model of the zeta split. It is kept for code that still imports
 it. Use `GeneratedActivation` with the zeta split instead.
 
+## Calcium across the Ca$_i$ split
+
+On the Ca$_i$ split, calcium crosses between the two halves: troponin binds it on the
+contraction side, and EP takes the same amount out of the cytosol through `J_TRPN`. The
+two sides do not count it the same way, so the split creates a little calcium every
+step:
+
+- `J_TRPN` is evaluated at the end of a mechanics step, from the new troponin state and
+  that step's `cai`, and EP holds it fixed over the whole next step.
+- The contraction side moves its troponin state by its own cell step, which is
+  exponential for troponin's equation, not by $\Delta t \cdot$ `J_TRPN`.
+
+The difference is $\mathcal{O}(\Delta t)$ per step. It has the same sign every beat, so it adds
+up. For one isometric cell of `ToRORd_dynCl_endo_caisplit.ode`, at an EP step of 0.05
+ms and a cycle length of 1000 ms, after 10 beats:
+
+| Mechanics $\Delta t$ (ms) | Calcium created (mM) | SR calcium against the unsplit model |
+| --- | --- | --- |
+| 0.25 | $3.0 \times 10^{-4}$ | $+0.12\,\%$ |
+| 1 | $1.3 \times 10^{-3}$ | $+0.51\,\%$ |
+| 2 | $2.9 \times 10^{-3}$ | $+1.1\,\%$ |
+
+The calcium created grows about linearly with the number of beats and halves with
+$\Delta t$. The cell step does not change this: generalized Rush-Larsen, `rush_larsen`
+and `rush_larsen_2` all integrate troponin's equation exponentially, because it has the
+form of a gate, and give the same numbers. Over a few beats the effect is of the same
+size as the coupling's other $\mathcal{O}(\Delta t)$ errors. For many beats on the Ca$_i$
+split, use a smaller mechanics $\Delta t$, or the zeta split, which keeps `cai` and
+troponin together in EP. `CrossbridgeSegregated` sends `J_TRPN` back the same way, so
+it has the same lag, though it has not been measured.
+
 ## Dynamic problems
 
 `pulse.DynamicProblem` evaluates the stress at the generalized-$\alpha$ point between the
