@@ -12,8 +12,14 @@ they meet the rest of simcardemsx.
 A `beat.SplittingSolver` alternates two steps. Its PDE step solves the monodomain model
 for the membrane potential, and its ODE step, a `beat.odesolver.DolfinODESolver`, advances
 the EP half of the cell model at every node. simcardemsx uses Strang splitting
-(`splitting="strang"`) and gotranx's second-order Rush-Larsen scheme for the cell step,
-`simcardemsx.ode_model.EP_SCHEME`, so a step is `getattr(modules.ep, EP_SCHEME)`. The
+(`splitting="strang"`) and gotranx's second-order conservative Rush-Larsen scheme for the
+cell step, `simcardemsx.ode_model.EP_SCHEME` (`conservative_rush_larsen_2`, gotranx ≥
+2.12.0), so a step is `getattr(modules.ep, EP_SCHEME)`. It is `rush_larsen_2` with each
+Markov chain, such as ToR-ORd's IKr channel, rescaled after every step to the occupancy it
+started with. `rush_larsen_2` alone does not conserve the occupancy: at a 0.05 ms step,
+ToR-ORd's IKr chain sums to 0.78 after 200 beats and its APD90 drifts from 363 to 415 ms,
+where the conservative scheme keeps the sum at 1 and the APD90 within 0.2 ms of a 0.001 ms
+reference ([gotranx's scheme page](https://finsberg.github.io/gotranx/docs/schemes/conservative_rush_larsen.html)). The
 [coupled slab tutorial](../tutorials/04_coupled_slab.ipynb) builds one from scratch.
 
 The ODE step's space must be P1 or DG0. What crosses back from the mechanics is averaged

@@ -141,6 +141,9 @@ STIM_MARKER = 1
 #:   1.6125, with CV_F and CV_S fitted by hand on a dx 0.1 mm slab with a 0.5 mm stimulus
 #:   box.
 #: - CV_N = CV_S: the slab's transverse directions share their conductivities.
+#: - Not remeasured under ``conservative_rush_larsen_2`` (the EP scheme since gotranx
+#:   2.12.0), which differs from ``rush_larsen_2`` only through ToR-ORd's IKr chain, a
+#:   repolarizing current, not the upstroke the velocities measure.
 CV_F = 0.5728
 CV_S = 0.2104
 CV_N = CV_S

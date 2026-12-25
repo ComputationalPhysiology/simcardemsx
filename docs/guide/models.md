@@ -38,7 +38,8 @@ activation backend at the quadrature points of the mechanics mesh, and everythin
 is stepped by EP. `simcardemsx.ode_model.load_ode_modules(odefile, output_dir)` cuts the
 file there and generates two modules:
 
-- `ep_model.py`, NumPy code with gotranx's second-order `rush_larsen_2` scheme, for
+- `ep_model.py`, NumPy code with gotranx's second-order `conservative_rush_larsen_2` scheme
+  (`rush_larsen_2`, with each Markov chain's occupancy conserved), for
   `beat.odesolver.DolfinODESolver`, which can also be compiled to C
   ([Electrophysiology](ep.md));
 - `mechanics_model.py`, gotranx's generalized Rush-Larsen scheme printed as **UFL** expressions, so the step can
