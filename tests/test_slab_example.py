@@ -583,7 +583,7 @@ def test_slab_runs_reaction_eikonal(tmp_path, mode):
 def test_physics_records_the_ep_numerics():
     slab = _import("main")
     ep = slab.physics(slab.parse_args(["--odefile", str(_odefile())]))["ep"]
-    assert ep["cell_scheme"] == "rush_larsen_2"
+    assert ep["cell_scheme"] == "conservative_rush_larsen_2"
     assert ep["splitting"] == "strang"
     assert "theta" not in ep
 

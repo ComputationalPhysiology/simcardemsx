@@ -720,7 +720,7 @@ def test_the_pulled_back_conductivity_is_physics(fake_case):
 
 def test_physics_records_the_ep_numerics(fake_case):
     ep = _physics(fake_case)["ep"]
-    assert ep["cell_scheme"] == "rush_larsen_2"
+    assert ep["cell_scheme"] == "conservative_rush_larsen_2"
     assert ep["splitting"] == "strang"
     assert "theta" not in ep
 

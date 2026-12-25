@@ -51,7 +51,8 @@ def full_cell_model(odefile: Path, outdir: Path) -> ModuleType:
     """The whole ``.ode`` file as one module, with ``EP_SCHEME``, loaded from ``outdir``.
 
     Like ``generate_ode_code``'s cache, it regenerates only when the stamp (the file's
-    sha256 and gotranx's version) differs, and the stamp is written after the module.
+    sha256, gotranx's version and ``EP_SCHEME``) differs, and the stamp is written after
+    the module.
     """
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -60,6 +61,7 @@ def full_cell_model(odefile: Path, outdir: Path) -> ModuleType:
     stamp = {
         "ode_sha256": hashlib.sha256(Path(odefile).read_bytes()).hexdigest(),
         "gotranx": importlib.metadata.version("gotranx"),
+        "scheme": EP_SCHEME,
     }
     try:
         stored = json.loads(stamp_file.read_text())
@@ -179,8 +181,10 @@ def calibration_inputs(
     slab_dx_mm: float,
 ) -> dict:
     """What :func:`calibrate`'s result depends on, as plain JSON values: ``values``
-    without :data:`NOT_READ_BY_EP`, and the rest as given."""
+    without :data:`NOT_READ_BY_EP`, the cell scheme (``EP_SCHEME``), and the rest as
+    given."""
     return {
+        "scheme": EP_SCHEME,
         "values": {k: float(v) for k, v in values.items() if k not in NOT_READ_BY_EP},
         "endo_states": [float(x) for x in np.asarray(endo_states).ravel()],
         "h_mm": float(h_mm),
@@ -214,12 +218,12 @@ def calibrate(
     Written to ``path`` and returned as ``{"conductivities", "velocities_mm_per_ms",
     "scales", "h_mm", "slab_dx_mm"}``, the conductivities as floats in SI base units. An existing
     ``path`` holds a ``fingerprint`` of the inputs (:func:`calibration_inputs`: the cell
-    values but :data:`NOT_READ_BY_EP`, the endocardial states, ``h_mm``, ``dt_ms``, the
-    targets, ``rtol`` and ``start``), beside them under ``inputs``. A ``path`` with the
-    same fingerprint is the cache and is returned as it is; one with another fingerprint,
-    or none, is recomputed and overwritten, with a log line, and the wall time is logged.
-    The file is written to a temporary file of this process's in the same folder and
-    renamed, so a concurrent run never reads it half written.
+    values but :data:`NOT_READ_BY_EP`, the cell scheme, the endocardial states, ``h_mm``,
+    ``dt_ms``, the targets, ``rtol`` and ``start``), beside them under ``inputs``. A
+    ``path`` with the same fingerprint is the cache and is returned as it is; one with
+    another fingerprint, or none, is recomputed and overwritten, with a log line, and the
+    wall time is logged. The file is written to a temporary file of this process's in the
+    same folder and renamed, so a concurrent run never reads it half written.
     """
     path = Path(path)
     slab_dx = calibration_slab_dx(h_mm)

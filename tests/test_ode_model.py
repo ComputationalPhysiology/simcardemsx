@@ -8,6 +8,7 @@ from pathlib import Path
 from mpi4py import MPI
 
 import dolfinx
+import numpy as np
 import pytest
 import ufl
 
@@ -217,8 +218,22 @@ def test_generated_state_order_does_not_depend_on_the_hash_seed(tmp_path):
     assert orders[0] == orders[1]
 
 
-def test_ep_scheme_is_rush_larsen_2():
-    assert ode_model.EP_SCHEME == "rush_larsen_2"
+def test_ep_scheme_is_conservative_rush_larsen_2():
+    assert ode_model.EP_SCHEME == "conservative_rush_larsen_2"
+
+
+@pytest.mark.parametrize("split", ["zetasplit", "caisplit", "catrpnsplit"])
+def test_ep_module_conserves_the_ikr_chain(split_modules, split):
+    """The EP remainder's step conserves ToR-ORd's IKr Markov chain: gotranx finds the
+    chain and the generated module lists it, and one long step keeps its sum."""
+    ep = split_modules[split].ep
+    assert ep.conservation_groups == [["C1", "C2", "C3", "I_", "O_"]]
+    chain = [ep.state_index(name) for name in ep.conservation_groups[0]]
+    y = ep.init_state_values()
+    missing = np.zeros(len(ep.missing)) if getattr(ep, "missing", None) else None
+    args = (y, 0.0, 10.0, ep.init_parameter_values())
+    y_next = getattr(ep, ode_model.EP_SCHEME)(*args, *(() if missing is None else (missing,)))
+    assert abs(y_next[chain].sum() - y[chain].sum()) <= 1e-14
 
 
 def test_a_cache_from_the_old_generator_is_regenerated(tmp_path):

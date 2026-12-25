@@ -28,8 +28,9 @@ The set-up, following the run script:
   set-up: each node's cell type and ``i_Stim_Start`` set to the case's LAT, so
   ToR-ORd's own stimulus activates the tissue (no PDE stimulus). Niederer's
   conductivities and chi, C_m = 1 uF/cm^2; 0.05 ms steps, under Strang splitting with the
-  cells stepped by gotranx's second-order ``rush_larsen_2`` (beat 0.14's defaults; not the
-  run script's, below).
+  cells stepped by gotranx's second-order ``conservative_rush_larsen_2`` (beat 0.14's
+  Strang default, and ``rush_larsen_2`` with ToR-ORd's IKr chain conserved; not the run
+  script's, below).
 - **Parameters**: every Land parameter goes to each half of the split that declares
   it, and ``PCa_b`` x 2 to the EP half (:func:`odefiles.composed.place`).
 - **Activation**: ``GeneratedActivation``, monolithic, its states on quadrature of
@@ -51,8 +52,9 @@ Known differences from physcardems, kept rather than removed:
 - Activation is Durrer's reaction-eikonal (``--ep re+``, the default) on the mechanics
   mesh, not the case's LAT map; ``--ep lat-stimulus`` reproduces the run script's.
 - EP's numerics are second order in time: Strang splitting, with the cells stepped by
-  ``rush_larsen_2``. The run script generates generalized Rush-Larsen code and steps it
-  with ``MonodomainSplittingSolver``, which is Godunov splitting (theta 1, beat's
+  ``conservative_rush_larsen_2``, which conserves the IKr chain's occupancy that
+  generalized Rush-Larsen does not. The run script generates generalized Rush-Larsen
+  code and steps it with ``MonodomainSplittingSolver``, which is Godunov splitting (theta 1, beat's
   default before 0.14). EP, and with it every coupled number, therefore differs from
   em_tref7's at O(dt) in the 0.05 ms EP step.
 - Values crossing back to EP (``Zetas``, ``Zetaw``, lambda) are averaged onto P1, not

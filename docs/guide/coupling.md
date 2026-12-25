@@ -121,8 +121,9 @@ ms and a cycle length of 1000 ms, after 10 beats:
 | 2 | $2.9 \times 10^{-3}$ | $+1.1\,\%$ |
 
 The calcium created grows about linearly with the number of beats and halves with
-$\Delta t$. The cell step does not change this: generalized Rush-Larsen, `rush_larsen`
-and `rush_larsen_2` all integrate troponin's equation exponentially, because it has the
+$\Delta t$. The cell step does not change this: generalized Rush-Larsen, `rush_larsen`,
+`rush_larsen_2` and `conservative_rush_larsen_2` (which is `rush_larsen_2` for troponin,
+since troponin is not in a Markov chain) all integrate troponin's equation exponentially, because it has the
 form of a gate, and give the same numbers. Over a few beats the effect is of the same
 size as the coupling's other $\mathcal{O}(\Delta t)$ errors. For many beats on the Ca$_i$
 split, use a smaller mechanics $\Delta t$, or the zeta split, which keeps `cai` and

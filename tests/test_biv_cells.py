@@ -26,7 +26,7 @@ finally:
 def _fhn():
     """A FitzHugh-Nagumo stand-in with ToR-ORd's ``celltype`` parameter."""
 
-    def rush_larsen_2(states, t, dt, parameters):
+    def step(states, t, dt, parameters):
         v, w = states
         return np.array([v + dt * (v - v**3 / 3 - w), w + dt * 0.08 * (v + 0.7 - 0.8 * w)])
 
@@ -43,7 +43,7 @@ def _fhn():
         return out
 
     return SimpleNamespace(
-        rush_larsen_2=rush_larsen_2,
+        **{cells.EP_SCHEME: step},
         init_state_values=init_state_values,
         init_parameter_values=init_parameter_values,
         state={"v": 0, "cai": 1},
@@ -69,7 +69,7 @@ def test_steady_states_one_per_cell_type_cached(monkeypatch, tmp_path):
         assert kw["BCL"] == 1000.0
         assert kw["dt"] == 0.05
         assert kw["outdir"] == tmp_path / name
-        assert kw["fun"] is model.rush_larsen_2
+        assert kw["fun"] is getattr(model, cells.EP_SCHEME)
         assert kw["track_indices"] == [0, 1]
         assert kw["parameters"][model.parameter["celltype"]] == celltype
 
@@ -186,6 +186,25 @@ def test_calibration_fingerprint_leaves_out_tref_only():
     assert _inputs({"Tref": 120e3, "ca50_ref": 0.9}) != reference
     assert _inputs({"Tref": 120e3, "ca50_ref": 0.805}, rtol=0.05) != reference
     assert _inputs({"Tref": 120e3, "ca50_ref": 0.805}, start="Bishop") != reference
+
+
+def test_calibration_fingerprint_moves_with_the_cell_scheme(monkeypatch):
+    """The calibration steps the cells with ``EP_SCHEME``, so another scheme is another
+    calibration."""
+    reference = _inputs({"ca50_ref": 0.805})
+    monkeypatch.setattr(cells, "EP_SCHEME", "rush_larsen")
+    assert _inputs({"ca50_ref": 0.805}) != reference
+
+
+def test_full_cell_model_regenerates_for_another_scheme(monkeypatch, tmp_path):
+    """The stamp holds the scheme, so a cached module of another scheme is not reused."""
+    odefile = tmp_path / "decay.ode"
+    odefile.write_text("parameters(k=1.0)\nstates(x=1.0)\ndx_dt = -k*x\n")
+    full = cells.full_cell_model(odefile, tmp_path / "full")
+    assert hasattr(full, cells.EP_SCHEME)
+    monkeypatch.setattr(cells, "EP_SCHEME", "rush_larsen")
+    full = cells.full_cell_model(odefile, tmp_path / "full")
+    assert hasattr(full, "rush_larsen")
 
 
 def test_calibrate_takes_rtol_and_start_and_writes_atomically(monkeypatch, tmp_path):

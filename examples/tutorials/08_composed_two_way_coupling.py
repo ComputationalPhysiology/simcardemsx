@@ -267,10 +267,11 @@ DT_EP = 0.05  # ms
 
 
 def numpy_model(model):
-    """The whole model as NumPy code, stepped by second-order Rush-Larsen."""
+    """The whole model as NumPy code, stepped by the second-order conservative Rush-Larsen
+    scheme, as simcardemsx steps EP."""
     code = gotranx.cli.gotran2py.get_code(
         model,
-        scheme=[gotranx.schemes.Scheme.rush_larsen_2],
+        scheme=[gotranx.schemes.Scheme.conservative_rush_larsen_2],
     )
     namespace: dict = {}
     exec(code, namespace)
@@ -284,7 +285,7 @@ def one_beat(cell, states, parameters, t_end=1000.0):
     trace = np.empty((round(t_end / DT_EP) + 1, 3))
     trace[0] = states[i_v], states[i_cai], cell["monitor_values"](0.0, states, parameters)[i_Ta]
     for k in range(trace.shape[0] - 1):
-        states = cell["rush_larsen_2"](states, k * DT_EP, DT_EP, parameters)
+        states = cell["conservative_rush_larsen_2"](states, k * DT_EP, DT_EP, parameters)
         Ta = cell["monitor_values"]((k + 1) * DT_EP, states, parameters)[i_Ta]
         trace[k + 1] = states[i_v], states[i_cai], Ta
     return trace
