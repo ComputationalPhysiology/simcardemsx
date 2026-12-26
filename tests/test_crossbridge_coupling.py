@@ -14,7 +14,7 @@ brackets):
   of peak at dt 0.25; max |dJ_TRPN| 3.08e-4 / 1.56e-4 / 7.89e-5 mM/ms (0.98, 0.99);
 - through the controller, at dt 1 / 0.5 / 0.25 / 0.1 ms, with EP under Strang splitting
   and ``conservative_rush_larsen_2`` (the fixtures' numerics) and the generated Land
-  sending ``missing_values_increment`` (``FLUX_EXCHANGE``) while crossbridge sends its
+  sending ``missing_values_increment`` while crossbridge sends its
   end-of-step ``J_TRPN``: mean tension 0.136 / 5.14e-2 / 2.15e-2 / 6.84e-3 kPa (1.40, 1.26,
   1.25); EP's mean cai 2.81e-6 / 1.65e-6 / 8.72e-7 / 3.15e-7 mM (0.77, 0.92, 1.11); EP's
   mean J_TRPN 3.12e-6 / 1.76e-6 / 9.34e-7 / 3.71e-7 mM/ms (0.83, 0.91, 1.01). The gate

@@ -163,8 +163,7 @@ class GeneratedActivation(pulse.active_model.ActiveModel):
         The controller writes into these.
     outputs:
         One Function per name in ``module.provides`` -- the module's
-        ``missing_values_increment`` over the last step
-        (:data:`~simcardemsx.ode_model.FLUX_EXCHANGE`), i.e. what EP needs -- plus
+        ``missing_values_increment`` over the last step, i.e. what EP needs -- plus
         ``"lmbda"``. An output linear in a state's derivative,
         such as the Ca_i split's ``J_TRPN``, is the change of that state over the step
         divided by ``dt``, so that EP removes exactly the calcium the component bound;
@@ -469,7 +468,7 @@ class GeneratedActivation(pulse.active_model.ActiveModel):
         tension = self.module.monitor_values(self.t, stored, p, self._missing)[self._tension_index]
         if self.tension_scale is not None:
             tension = self.tension_scale * tension
-        # What crosses to EP is the increment over the step (FLUX_EXCHANGE). An output
+        # What crosses to EP is the increment over the step. An output
         # that is a state's rate is sent as that state's change over the step divided by
         # dt, so EP removes exactly what the step bound. At dt == 0 it is 0/0, and that
         # step, the identity, bound nothing, so 0 is sent; dt is floored as in _rate, since

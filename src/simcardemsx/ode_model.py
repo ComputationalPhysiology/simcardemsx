@@ -47,18 +47,6 @@ class ODEModules(NamedTuple):
 #: ``getattr(ep_module, EP_SCHEME)`` and never name the scheme.
 EP_SCHEME = "conservative_rush_larsen_2"
 
-#: What the mechanics half sends EP across the split: ``missing_values_increment``
-#: (gotranx >= 2.13.0), generated beside ``missing_values``. An output linear in a state's
-#: derivative, such as the Ca_i split's ``J_TRPN = trpnmax*dCaTrpn_dt``, is sent as the
-#: change of that state over the step divided by ``dt``, so EP removes exactly the calcium
-#: troponin bound and the split conserves calcium. ``missing_values`` at the new states,
-#: the rate at the end of the step, did not: bound minus sent calcium grew by about
-#: 1.3e-4 mM per beat at dt_mech 1 ms, and after 10 beats the SR held 0.51 % more calcium
-#: than the unsplit model; with the increment the difference stays at -1.1e-4 mM, the
-#: one step EP receives it late, and the SR within 0.002 %. Other outputs (states such as
-#: ``Zetas``) are evaluated at the new states, as before.
-FLUX_EXCHANGE = "increment"
-
 #: Written into ``output_dir`` after both modules, so it only ever describes a complete
 #: generation.
 STAMP_FILE = "generated_from.json"
@@ -99,7 +87,7 @@ def generate_ode_code(odefile: Path, output_dir: Path, *, force: bool = False) -
     second-order `conservative_rush_larsen_2` scheme (:data:`EP_SCHEME`), for
     `beat.odesolver.DolfinODESolver`. The mechanics component keeps the
     generalized Rush-Larsen scheme, and gets `missing_values_increment` beside
-    `missing_values` (:data:`FLUX_EXCHANGE`), which is what it sends EP.
+    `missing_values`, which is what :class:`GeneratedActivation` sends EP.
 
     Each module also gets a `provides: dict[str, int]` appended after
     generation: the names its own `missing_values()` returns, by output
@@ -144,6 +132,10 @@ def generate_ode_code(odefile: Path, output_dir: Path, *, force: bool = False) -
         mechanics_ode,
         scheme=[gotranx.schemes.Scheme.generalized_rush_larsen],
         missing_values=ep_ode.missing_variables,
+        # What GeneratedActivation sends EP (gotranx >= 2.13.0): an output linear in a
+        # state's derivative, such as the Ca_i split's J_TRPN = trpnmax*dCaTrpn_dt, as
+        # that state's change over the step divided by dt, so the split conserves
+        # calcium (docs/guide/coupling.md has the measured drift without it).
         missing_values_increment=True,
     )
     code_mech += f"\nprovides = {dict(ep_ode.missing_variables)!r}\n"

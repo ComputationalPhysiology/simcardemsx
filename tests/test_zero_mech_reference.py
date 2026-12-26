@@ -150,7 +150,7 @@ class _Homogeneous0D:
         old = self.states
         self.states, parameters, self.Ta = self._advance(self.x[0], t_n, dt)
         self.lmbda = float(self.x[0])
-        # What GeneratedActivation sends EP: the increment over the step (FLUX_EXCHANGE)
+        # What GeneratedActivation sends EP: the increment over the step
         self.provided = self.mech.missing_values_increment(
             old,
             self.states,

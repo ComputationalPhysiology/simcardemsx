@@ -105,7 +105,7 @@ contraction side, and EP takes the same amount out of the cytosol through `J_TRP
 the split to conserve calcium, the two must be the same amount, step by step.
 
 `GeneratedActivation` therefore sends EP the module's `missing_values_increment`
-(gotranx ≥ 2.13.0, `simcardemsx.ode_model.FLUX_EXCHANGE`) and not its `missing_values`.
+(gotranx ≥ 2.13.0) and not its `missing_values`.
 An output that is a multiple of a state's derivative, such as
 `J_TRPN = trpnmax·dCaTrpn_dt`, is sent as the change of that state over the mechanics step
 divided by $\Delta t$, so EP removes exactly the calcium the step bound. A step of length 0
