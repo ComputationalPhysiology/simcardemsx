@@ -1,6 +1,8 @@
 import dolfinx
 import numpy as np
 
+from .averaging import basix_element
+
 
 class TransferOperator:
     """
@@ -11,10 +13,11 @@ class TransferOperator:
         # dolfinx does not support interpolating *from* a quadrature space -- it
         # segfaults/aborts the whole process instead of raising, so this must be
         # caught before anything else here (create_interpolation_data included) runs.
-        if V_source.ufl_element().family_name == "quadrature":
+        family = basix_element(V_source).family_name
+        if family == "quadrature":
             raise ValueError(
                 "TransferOperator cannot use a quadrature space as its source "
-                f"(V_source has family {V_source.ufl_element().family_name!r}); "
+                f"(V_source has family {family!r}); "
                 "quadrature values only exist at that element's own points and "
                 "cannot be interpolated from.",
             )

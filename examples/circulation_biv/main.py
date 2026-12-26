@@ -194,6 +194,7 @@ from pulse.circulation import ChamberCoupling, GotranxCirculation, mL, mmHg
 
 import cardiac_geometries
 import cardiac_geometries.geometry
+from simcardemsx.averaging import basix_element
 from simcardemsx.backends import GeneratedActivation
 from simcardemsx.checkpoint import IO_BACKEND, Checkpointer
 from simcardemsx.conductivity import PulledBackConductivity
@@ -785,8 +786,8 @@ def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
     space = run_settings["geometry"]["fibres"]["space"]
     expected = cardiac_geometries.utils.space_from_string(space, geo.mesh, dim=3)
     if geo.f0 is None or not np.array_equal(
-        cardiac_geometries.utils.element2array(geo.f0.ufl_element()),
-        cardiac_geometries.utils.element2array(expected.ufl_element()),
+        cardiac_geometries.utils.element2array(basix_element(geo.f0.function_space)),
+        cardiac_geometries.utils.element2array(basix_element(expected)),
     ):
         raise ValueError(
             f"{path} holds no fibres on {space}, so it is not the mesh generate_mesh writes: "
