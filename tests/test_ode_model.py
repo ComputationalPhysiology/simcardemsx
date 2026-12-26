@@ -223,6 +223,15 @@ def test_ep_scheme_is_conservative_rush_larsen_2():
 
 
 @pytest.mark.parametrize("split", ["zetasplit", "caisplit", "catrpnsplit"])
+def test_mechanics_module_sends_the_increment(split_modules, split):
+    """The mechanics half is generated with ``missing_values_increment`` (gotranx 2.13),
+    which :class:`GeneratedActivation` sends to EP in place of ``missing_values``."""
+    assert ode_model.FLUX_EXCHANGE == "increment"
+    mech = split_modules[split].mechanics
+    assert callable(mech.missing_values_increment)
+
+
+@pytest.mark.parametrize("split", ["zetasplit", "caisplit", "catrpnsplit"])
 def test_ep_module_conserves_the_ikr_chain(split_modules, split):
     """The EP remainder's step conserves ToR-ORd's IKr Markov chain: gotranx finds the
     chain and the generated module lists it, and one long step keeps its sum."""

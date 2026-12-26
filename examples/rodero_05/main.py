@@ -204,7 +204,7 @@ from simcardemsx.checkpoint import Checkpointer, write_json
 from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.mechanics import Cycle
-from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
+from simcardemsx.ode_model import EP_SCHEME, FLUX_EXCHANGE, load_ode_modules
 from simcardemsx.provenance import provenance
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
 
@@ -543,6 +543,7 @@ def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
             "pde_stimulus": "none",
             "activation": activation_settings(ep_mode),
             "cell_scheme": EP_SCHEME,
+            "flux_exchange": FLUX_EXCHANGE,
             "splitting": EP_SPLITTING,
             # Pulled back in the myocardium only: the valve plugs keep the reference M,
             # since the P1 displacement folded a plug cell at 304 ms (J -0.0032), where the

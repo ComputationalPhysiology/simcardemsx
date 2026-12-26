@@ -67,7 +67,7 @@ from simcardemsx.backends import CrossbridgeSegregated, GeneratedActivation
 from simcardemsx.checkpoint import Checkpointer
 from simcardemsx.conductivity import Conductivity, PulledBackConductivity, ReferenceConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
-from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
+from simcardemsx.ode_model import EP_SCHEME, FLUX_EXCHANGE, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
 
 HERE = Path(__file__).resolve().parent
@@ -195,6 +195,7 @@ def model_settings(split: str | None = None, conductivity: str = "pulled_back") 
             "ode_element": list(EP_ODE_ELEMENT),
             "ode_parameters": {"i_Stim_Amplitude": 0.0},
             "cell_scheme": EP_SCHEME,
+            "flux_exchange": FLUX_EXCHANGE,
             "splitting": "strang",
             "conductivity": conductivity,
             "chi_per_mm": 140.0,

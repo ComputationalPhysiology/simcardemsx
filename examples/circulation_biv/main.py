@@ -199,7 +199,7 @@ from simcardemsx.checkpoint import IO_BACKEND, Checkpointer
 from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.mechanics import CirculationClock
-from simcardemsx.ode_model import EP_SCHEME, compile_ep_scheme, load_ode_modules
+from simcardemsx.ode_model import EP_SCHEME, FLUX_EXCHANGE, compile_ep_scheme, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
 
 logger = logging.getLogger(__name__)
@@ -625,6 +625,7 @@ def model_settings() -> dict[str, Any]:
                 "period_ms": PERIOD,
             },
             "cell_scheme": EP_SCHEME,
+            "flux_exchange": FLUX_EXCHANGE,
             "splitting": "strang",
             "conductivity": "pulled_back",
             "chi_per_mm": 140.0,

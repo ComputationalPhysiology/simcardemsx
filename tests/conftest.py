@@ -78,8 +78,8 @@ def _numpy_mech(split: str) -> types.ModuleType:
     """The ``mechanics`` component of ``split``, generated as numpy (GRL) and loaded.
 
     Generated exactly as :func:`simcardemsx.ode_model.generate_ode_code` generates
-    the UFL module -- same component, same scheme, same ``missing_values`` -- but
-    with ``gotran2py``.
+    the UFL module -- same component, same scheme, same ``missing_values`` and
+    ``missing_values_increment`` -- but with ``gotran2py``.
     """
     ode = gotranx.load_ode(ODEFILES_DIR / f"ToRORd_dynCl_endo_{split}.ode")
     mechanics_comp = ode.get_component("mechanics")
@@ -88,6 +88,7 @@ def _numpy_mech(split: str) -> types.ModuleType:
         mechanics_comp.to_ode(),
         scheme=[gotranx.schemes.Scheme.generalized_rush_larsen],
         missing_values=ep_ode.missing_variables,
+        missing_values_increment=True,
     )
     module = types.ModuleType(f"numpy_mechanics_{split}")
     exec(code, module.__dict__)

@@ -68,8 +68,9 @@ TENSION_TO_PA: dict[str, float] = {"Pa": 1.0, "kPa": 1000.0}
 #: Parameters of the component that the scheme computes from the displacement.
 _KINEMATIC_PARAMETERS = ("lmbda", "dLambda")
 
-#: Floor on ``dt`` in the stretch rate. The rate is selected away when ``dt == 0``, but
-#: the generated code may evaluate both branches of a conditional, so it must be finite.
+#: Floor on ``dt`` in the stretch rate and the increment sent to EP. Each is selected away
+#: when ``dt == 0``, but the generated code may evaluate both branches of a conditional,
+#: so it must be finite.
 _DT_FLOOR = 1e-12
 
 
@@ -161,8 +162,14 @@ class GeneratedActivation(pulse.active_model.ActiveModel):
         One Function per name in ``module.missing``: what the component needs from EP.
         The controller writes into these.
     outputs:
-        One Function per name in ``module.provides`` -- the module's ``missing_values``
-        after the last step, i.e. what EP needs -- plus ``"lmbda"``.
+        One Function per name in ``module.provides`` -- the module's
+        ``missing_values_increment`` over the last step
+        (:data:`~simcardemsx.ode_model.FLUX_EXCHANGE`), i.e. what EP needs -- plus
+        ``"lmbda"``. An output linear in a state's derivative,
+        such as the Ca_i split's ``J_TRPN``, is the change of that state over the step
+        divided by ``dt``, so that EP removes exactly the calcium the component bound;
+        after a step of length 0 it is 0, which is what that step bound. Any other output
+        is ``missing_values`` at the new states.
     active_tension:
         ``tension`` after the last step, averaged onto P1 on ``mesh``, **in kPa**
         whatever ``tension_unit`` is. (``ZetaSplitUFL`` reports Pa and
@@ -462,7 +469,30 @@ class GeneratedActivation(pulse.active_model.ActiveModel):
         tension = self.module.monitor_values(self.t, stored, p, self._missing)[self._tension_index]
         if self.tension_scale is not None:
             tension = self.tension_scale * tension
-        provided = self.module.missing_values(self.t, stored, p, self._missing)
+        # What crosses to EP is the increment over the step (FLUX_EXCHANGE). An output
+        # that is a state's rate is sent as that state's change over the step divided by
+        # dt, so EP removes exactly what the step bound. At dt == 0 it is 0/0, and that
+        # step, the identity, bound nothing, so 0 is sent; dt is floored as in _rate, since
+        # both branches may be evaluated. Any other output is missing_values at the new
+        # states, as before. A rate is told apart by reading dt; an output that read
+        # dLambda would too, and would also be sent 0 at dt == 0, but no shipped split
+        # sends one.
+        old = [self.states_prev[i] for i in range(len(self.module.state))]
+        provided = [
+            (
+                ufl.conditional(ufl.gt(self.dt, 0.0), value, 0.0)
+                if self.dt in ufl.algorithms.analysis.extract_type(value, ufl.Constant)
+                else value
+            )
+            for value in self.module.missing_values_increment(
+                old,
+                stored,
+                self.t,
+                ufl.max_value(self.dt, _DT_FLOOR),
+                p,
+                self._missing,
+            )
+        ]
 
         if self.scheme == "monolithic":
             _, Ka = self._step_tension_and_stiffness(lmbda, 0.0, self.lmbda_prev)

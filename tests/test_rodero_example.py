@@ -723,6 +723,7 @@ def test_physics_records_the_ep_numerics(fake_case):
     assert ep["cell_scheme"] == "conservative_rush_larsen_2"
     assert ep["splitting"] == "strang"
     assert "theta" not in ep
+    assert ep["flux_exchange"] == "increment"
 
 
 def test_the_ep_physics_holds_no_none(fake_case):

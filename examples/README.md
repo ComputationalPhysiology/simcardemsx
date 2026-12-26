@@ -13,7 +13,7 @@ Short scripts that build up the ideas one at a time. Each is a
 [jupytext](https://jupytext.readthedocs.io) percent-format script, so it runs as
 `python3 <script>.py` or opens as a notebook. All of them are executed when the
 documentation is built. Tutorials 7 and 8 also need [odezoo](https://github.com/ComputationalPhysiology/odezoo),
-gotranx ≥ 2.12.0, pyvista, imageio and trame-vtk, which the `docs` extra installs, and they
+gotranx ≥ 2.13.0, pyvista, imageio and trame-vtk, which the `docs` extra installs, and they
 render off screen: if VTK cannot open a window, see `docs/README.md`.
 
 | Tutorial | What it shows | Run time |
@@ -43,7 +43,7 @@ explains the pieces they put together.
 
 The slab's defaults are the composed zeta split, `--dt-mech 1` and `--t-end 400` (one beat).
 Its first run fetches the two cell models from odezoo, which needs network access and the
-`demo` extra (odezoo, gotranx ≥ 2.12.0); later runs use the cached code. The media options
+`demo` extra (odezoo, gotranx ≥ 2.13.0); later runs use the cached code. The media options
 (`post.py --media`, `compare_splits.py --media`) need pyvista and imageio and render off
 screen.
 

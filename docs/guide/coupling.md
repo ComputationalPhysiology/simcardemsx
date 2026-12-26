@@ -101,34 +101,39 @@ it. Use `GeneratedActivation` with the zeta split instead.
 ## Calcium across the Ca$_i$ split
 
 On the Ca$_i$ split, calcium crosses between the two halves: troponin binds it on the
-contraction side, and EP takes the same amount out of the cytosol through `J_TRPN`. The
-two sides do not count it the same way, so the split creates a little calcium every
-step:
+contraction side, and EP takes the same amount out of the cytosol through `J_TRPN`. For
+the split to conserve calcium, the two must be the same amount, step by step.
 
-- `J_TRPN` is evaluated at the end of a mechanics step, from the new troponin state and
-  that step's `cai`, and EP holds it fixed over the whole next step.
-- The contraction side moves its troponin state by its own cell step, which is
-  exponential for troponin's equation, not by $\Delta t \cdot$ `J_TRPN`.
+`GeneratedActivation` therefore sends EP the module's `missing_values_increment`
+(gotranx ≥ 2.13.0, `simcardemsx.ode_model.FLUX_EXCHANGE`) and not its `missing_values`.
+An output that is a multiple of a state's derivative, such as
+`J_TRPN = trpnmax·dCaTrpn_dt`, is sent as the change of that state over the mechanics step
+divided by $\Delta t$, so EP removes exactly the calcium the step bound. A step of length 0
+binds nothing and sends 0. Every other output, such as the zeta split's `Zetas` and
+`Zetaw`, is evaluated at the new states, as before.
 
-The difference is $\mathcal{O}(\Delta t)$ per step. It has the same sign every beat, so it adds
-up. For one isometric cell of `ToRORd_dynCl_endo_caisplit.ode`, at an EP step of 0.05
-ms and a cycle length of 1000 ms, after 10 beats:
+`missing_values` evaluated `J_TRPN` at the end of the step instead, from the new troponin
+state and that step's `cai`, while the contraction side moved troponin by its own cell
+step, which is exponential for troponin's equation. The difference was
+$\mathcal{O}(\Delta t)$ per step with the same sign every beat, so the split created
+calcium. For one isometric cell of `ToRORd_dynCl_endo_caisplit.ode`, at an EP step of
+0.05 ms and a cycle length of 1000 ms, after 10 beats:
 
-| Mechanics $\Delta t$ (ms) | Calcium created (mM) | SR calcium against the unsplit model |
-| --- | --- | --- |
-| 0.25 | $3.0 \times 10^{-4}$ | $+0.12\,\%$ |
-| 1 | $1.3 \times 10^{-3}$ | $+0.51\,\%$ |
-| 2 | $2.9 \times 10^{-3}$ | $+1.1\,\%$ |
+| Mechanics $\Delta t$ (ms) | Bound minus sent, `missing_values` (mM) | SR calcium against the unsplit model | Bound minus sent, increment (mM) | SR calcium against the unsplit model |
+| --- | --- | --- | --- | --- |
+| 0.25 | $3.0 \times 10^{-4}$ | $+0.12\,\%$ | $-2.7 \times 10^{-5}$ | $-0.0005\,\%$ |
+| 1 | $1.3 \times 10^{-3}$ | $+0.51\,\%$ | $-1.1 \times 10^{-4}$ | $-0.002\,\%$ |
+| 2 | $2.9 \times 10^{-3}$ | $+1.1\,\%$ | $-2.2 \times 10^{-4}$ | $-0.005\,\%$ |
 
-The calcium created grows about linearly with the number of beats and halves with
-$\Delta t$. The cell step does not change this: generalized Rush-Larsen, `rush_larsen`,
-`rush_larsen_2` and `conservative_rush_larsen_2` (which is `rush_larsen_2` for troponin,
-since troponin is not in a Markov chain) all integrate troponin's equation exponentially, because it has the
-form of a gate, and give the same numbers. Over a few beats the effect is of the same
-size as the coupling's other $\mathcal{O}(\Delta t)$ errors. For many beats on the Ca$_i$
-split, use a smaller mechanics $\Delta t$, or the zeta split, which keeps `cai` and
-troponin together in EP. `CrossbridgeSegregated` sends `J_TRPN` back the same way, so
-it has the same lag, though it has not been measured.
+With `missing_values` the difference grew about linearly with the number of beats. With
+the increment it is constant from the first beat on and proportional to $\Delta t$: EP
+is stepped before the contraction side, so it receives each step's calcium one mechanics
+step late, and nothing accumulates. The numbers were measured with
+`conservative_rush_larsen_2` EP, the default.
+
+`CrossbridgeSegregated` takes `J_TRPN` from crossbridge's own model, evaluated at the end
+of the step, so it still has the drift of the `missing_values` column, though it has not
+been measured.
 
 ## Dynamic problems
 

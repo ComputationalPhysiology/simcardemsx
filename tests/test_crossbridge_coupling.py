@@ -12,10 +12,16 @@ brackets):
 
 - isometric, prescribed calcium: max |dTa| 0.900 / 0.444 / 0.219 kPa (1.02, 1.02), 0.88 %
   of peak at dt 0.25; max |dJ_TRPN| 3.08e-4 / 1.56e-4 / 7.89e-5 mM/ms (0.98, 0.99);
-- through the controller, with EP under Strang splitting and ``rush_larsen_2`` (the
-  fixtures' numerics): mean tension 8.97e-2 / 3.39e-2 / 1.46e-2 kPa (1.40, 1.21); EP's mean
-  cai 1.08e-5 / 5.23e-6 / 2.64e-6 mM (1.04, 0.99); EP's mean J_TRPN 2.72e-5 / 1.26e-5 /
-  6.25e-6 mM/ms (1.11, 1.01).
+- through the controller, at dt 1 / 0.5 / 0.25 / 0.1 ms, with EP under Strang splitting
+  and ``conservative_rush_larsen_2`` (the fixtures' numerics) and the generated Land
+  sending ``missing_values_increment`` (``FLUX_EXCHANGE``) while crossbridge sends its
+  end-of-step ``J_TRPN``: mean tension 0.136 / 5.14e-2 / 2.15e-2 / 6.84e-3 kPa (1.40, 1.26,
+  1.25); EP's mean cai 2.81e-6 / 1.65e-6 / 8.72e-7 / 3.15e-7 mM (0.77, 0.92, 1.11); EP's
+  mean J_TRPN 3.12e-6 / 1.76e-6 / 9.34e-7 / 3.71e-7 mM/ms (0.83, 0.91, 1.01). The gate
+  takes the three finest (``CONTROLLER_DTS``): at dt 1 the cai order is still rising.
+  Before the increment, when both sent the end-of-step ``J_TRPN`` (and under
+  ``rush_larsen_2``), the cai difference was 4 times larger, 1.08e-5 / 5.23e-6 / 2.64e-6
+  mM at dt 1 / 0.5 / 0.25 (1.04, 0.99).
 
 Gate X2, gate 5 for every model in ``crossbridge.MODEL_REGISTRY``. Measured max |J_TRPN|
 in EP after the first step / the last (mM/ms), with EP under Strang splitting and
@@ -57,6 +63,8 @@ from simcardemsx.controller import SimulationController
 
 T_END = 60.0
 DTS = (1.0, 0.5, 0.25)
+#: The controller half's time steps [ms]: at dt 1 the order of EP's cai is pre-asymptotic.
+CONTROLLER_DTS = (0.5, 0.25, 0.1)
 #: crossbridge's total troponin concentration [mM], the backend's default.
 TRPNMAX = 0.07
 
@@ -170,7 +178,7 @@ def test_crossbridge_land_matches_the_generated_land_through_the_controller(
     """
     names = ("tension_kPa", "cai", "J_TRPN")
     diffs: dict[str, dict[float, float]] = {n: {} for n in names}
-    for dt in DTS:
+    for dt in CONTROLLER_DTS:
         generated = _controller_run(split_modules, make_ep_solver, make_mechanics, dt, "generated")
         cross = _controller_run(split_modules, make_ep_solver, make_mechanics, dt, "crossbridge")
         for name, g, c in zip(names, generated, cross, strict=True):

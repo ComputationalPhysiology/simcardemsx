@@ -147,9 +147,18 @@ class _Homogeneous0D:
         assert residual < RESIDUAL_ATOL, f"t = {t_n}: {solution.message} ({residual:.2e} Pa)"
         self.x = solution.x
         # The states of the solution, never of a trial evaluation
+        old = self.states
         self.states, parameters, self.Ta = self._advance(self.x[0], t_n, dt)
         self.lmbda = float(self.x[0])
-        self.provided = self.mech.missing_values(t_n, self.states, parameters, self.missing)
+        # What GeneratedActivation sends EP: the increment over the step (FLUX_EXCHANGE)
+        self.provided = self.mech.missing_values_increment(
+            old,
+            self.states,
+            t_n,
+            dt,
+            parameters,
+            self.missing,
+        )
         return self.lmbda
 
 
