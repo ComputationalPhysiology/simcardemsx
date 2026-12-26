@@ -23,6 +23,7 @@ import beat
 import pulse
 from beat.reaction_eikonal import FootCurrentODESolver
 
+from .averaging import basix_element
 from .checkpoint import (
     Checkpointable,
     CycleState,
@@ -172,7 +173,7 @@ class SimulationController:
                     "clock and the controller's clock apart.",
                 )
 
-        if backend.space.ufl_element().family_name == "quadrature":
+        if basix_element(backend.space).family_name == "quadrature":
             # The measure every integral of the pulse form uses, so its metadata is the
             # degree the form asks for.
             geometry_degree = problem.geometry.dx.metadata().get("quadrature_degree")
