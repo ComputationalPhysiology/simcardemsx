@@ -195,7 +195,6 @@ def model_settings(split: str | None = None, conductivity: str = "pulled_back") 
             "ode_element": list(EP_ODE_ELEMENT),
             "ode_parameters": {"i_Stim_Amplitude": 0.0},
             "cell_scheme": EP_SCHEME,
-            "flux_exchange": "increment",
             "splitting": "strang",
             "conductivity": conductivity,
             "chi_per_mm": 140.0,

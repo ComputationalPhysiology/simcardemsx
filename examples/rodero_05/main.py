@@ -543,7 +543,6 @@ def model_settings(tref: float, ep_mode: str = "re+") -> dict[str, Any]:
             "pde_stimulus": "none",
             "activation": activation_settings(ep_mode),
             "cell_scheme": EP_SCHEME,
-            "flux_exchange": "increment",
             "splitting": EP_SPLITTING,
             # Pulled back in the myocardium only: the valve plugs keep the reference M,
             # since the P1 displacement folded a plug cell at 304 ms (J -0.0032), where the

@@ -626,7 +626,6 @@ def model_settings() -> dict[str, Any]:
                 "period_ms": PERIOD,
             },
             "cell_scheme": EP_SCHEME,
-            "flux_exchange": "increment",
             "splitting": "strang",
             "conductivity": "pulled_back",
             "chi_per_mm": 140.0,
