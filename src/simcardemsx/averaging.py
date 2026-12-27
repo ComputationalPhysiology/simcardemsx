@@ -16,11 +16,26 @@ from __future__ import annotations
 
 from typing import Callable
 
+import basix.ufl
 import dolfinx
 import ufl
 
 
-def family_name(element) -> str:
+def basix_element(V: dolfinx.fem.FunctionSpace) -> basix.ufl._ElementBase:
+    """The basix element of ``V``, typed as one.
+
+    dolfinx nightly types ``FunctionSpace.ufl_element()`` as ufl's
+    ``AbstractFiniteElement``, which has no ``family_name``, ``degree`` or
+    ``discontinuous``. A dolfinx space's element is always a basix one, so this
+    narrows it, and raises ``TypeError`` if it ever is not.
+    """
+    element = V.ufl_element()
+    if not isinstance(element, basix.ufl._ElementBase):
+        raise TypeError(f"expected a basix element, got {type(element).__name__}")
+    return element
+
+
+def family_name(element: basix.ufl._ElementBase) -> str:
     """The element's family name, normalizing a discontinuous element to ``"DG"``.
 
     dolfinx reports a discontinuous Lagrange element's own ``family_name`` as
@@ -73,7 +88,7 @@ def make_averager(
         Call it with no arguments to refresh ``target`` from the current ``source``.
     """
     V_target = target.function_space
-    target_element = V_target.ufl_element()
+    target_element = basix_element(V_target)
     family = family_name(target_element)
     degree = target_element.degree
 
@@ -86,7 +101,7 @@ def make_averager(
         )
 
     mesh = V_target.mesh
-    source_element = source.function_space.ufl_element()
+    source_element = basix_element(source.function_space)
     metadata = None
     if source_element.family_name == "quadrature":
         metadata = {"quadrature_degree": source_element.degree}

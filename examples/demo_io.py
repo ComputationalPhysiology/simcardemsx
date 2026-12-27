@@ -50,7 +50,7 @@ import numpy as np
 import ufl
 from scheme_comparison.record import Recorder, failure_of, finish_after_artifacts
 
-from simcardemsx.averaging import make_averager
+from simcardemsx.averaging import basix_element, make_averager
 from simcardemsx.checkpoint import Checkpointer
 from simcardemsx.controller import SimulationController
 from simcardemsx.provenance import provenance
@@ -323,7 +323,7 @@ def _lumped_averager(
     of each node is the volume-weighted mean of that component over the cells around
     it. A quadrature ``source`` is integrated at its own points, as there."""
     space = target.function_space
-    element = source.function_space.ufl_element()
+    element = basix_element(source.function_space)
     quadrature = element.family_name == "quadrature"
     dx = ufl.dx(
         domain=space.mesh,
@@ -382,7 +382,7 @@ def write_p1_fields(
             dolfinx.fem.functionspace(space.mesh, ("P", 1, shape) if shape else ("P", 1)),
             name=name,
         )
-        element = space.ufl_element()
+        element = basix_element(space)
         if element.family_name != "quadrature" and not element.discontinuous:
             refresh.append(functools.partial(target.interpolate, source))
         elif shape:

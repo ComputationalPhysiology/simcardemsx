@@ -362,8 +362,15 @@ def test_stabilized_is_segregated_plus_the_stiffness_term(split_modules):
     np.testing.assert_allclose(stab_short - seg_short, expected, rtol=1e-12)
 
 
-def test_outputs_are_missing_values_at_the_new_states(split_modules):
-    """``outputs`` carry what EP needs: the module's ``missing_values`` after the step, and λ."""
+def test_outputs_are_the_increment_over_the_step(split_modules):
+    """``outputs`` carry what EP needs: the module's ``missing_values_increment``
+    over the step, and λ.
+
+    For the Ca_i split that is the calcium troponin bound over the step, divided by
+    ``dt``, ``trpnmax·(CaTrpn_new − CaTrpn_old)/dt``: what EP must remove so that the
+    split conserves calcium (gotranx 2.13). ``missing_values`` at the new states,
+    which was sent before, is the rate at the end of the step instead.
+    """
     _, mech = split_modules["caisplit"]
     ref = _numpy_mech("caisplit")
     mesh = _mesh()
@@ -377,12 +384,55 @@ def test_outputs_are_missing_values_at_the_new_states(split_modules):
 
     missing = np.array([cai])
     params = ref.init_parameter_values(lmbda=stretch, dLambda=(stretch - 1.0) / dt)
-    states = ref.generalized_rush_larsen(ref.init_state_values(), 0.0, dt, params, missing)
-    J_TRPN = ref.missing_values(0.0, states, params, missing)[mech.provides["J_TRPN"]]
+    old = ref.init_state_values()
+    new = ref.generalized_rush_larsen(old, 0.0, dt, params, missing)
+    index = mech.provides["J_TRPN"]
+    J_TRPN = ref.missing_values_increment(old, new, 0.0, dt, params, missing)[index]
+    bound = ref.parameter["trpnmax"], ref.state["CaTrpn"]
+    by_hand = params[bound[0]] * (new[bound[1]] - old[bound[1]]) / dt
+    np.testing.assert_allclose(J_TRPN, by_hand, rtol=1e-12)
+    rate = ref.missing_values(0.0, new, params, missing)[index]
+    assert abs(rate - J_TRPN) > 1e-3 * abs(J_TRPN)  # the two exchanges differ here
 
     assert set(backend.outputs) == {"J_TRPN", "lmbda"}
     np.testing.assert_allclose(backend.outputs["J_TRPN"].x.array, J_TRPN, rtol=1e-10)
     np.testing.assert_allclose(backend.outputs["lmbda"].x.array, stretch, rtol=1e-12)
+
+
+@pytest.mark.parametrize("scheme", ["monolithic", "segregated", "stabilized"])
+def test_the_calcium_sent_is_the_calcium_bound(split_modules, scheme):
+    """Over steps of varying length, a step of length 0 among them, ``J_TRPN·dt``
+    sent to EP is the calcium troponin bound in that step, so summed over the run
+    the split loses no calcium. A step of length 0 binds none and sends 0, not the
+    0/0 of the increment.
+    """
+    _, mech = split_modules["caisplit"]
+    mesh = _mesh()
+    u = _prescribed(mesh, 1.0)
+    backend = GeneratedActivation(mech, mesh, _f0(mesh), quadrature_degree=2, scheme=scheme)
+    backend.register(u)
+    trpnmax = backend.parameters["trpnmax"].value
+    t, sent = 0.0, 0.0
+    bound_0 = _states(backend, mech)[:, mech.state["CaTrpn"]].copy()
+    for step, (dt, stretch) in enumerate([(0.5, 0.99), (0.0, 0.99), (1.0, 0.97), (0.25, 0.96)]):
+        _set_stretch(u, stretch)
+        backend.inputs["cai"].x.array[:] = 5e-4 * (1 + step)
+        backend.begin_step(t, dt)
+        before = _states(backend, mech)[:, mech.state["CaTrpn"]].copy()
+        backend.post_solve()
+        after = _states(backend, mech)[:, mech.state["CaTrpn"]]
+        J_TRPN = backend.outputs["J_TRPN"].x.array
+        assert np.all(np.isfinite(J_TRPN)), step
+        if dt == 0.0:
+            np.testing.assert_array_equal(J_TRPN, 0.0)
+            np.testing.assert_array_equal(after, before)
+        else:
+            assert np.abs(after - before).max() > 0.0, step
+            np.testing.assert_allclose(J_TRPN * dt, trpnmax * (after - before), rtol=1e-10)
+        sent += J_TRPN * dt
+        t += dt
+    bound = trpnmax * (_states(backend, mech)[:, mech.state["CaTrpn"]] - bound_0)
+    np.testing.assert_allclose(sent, bound, rtol=1e-10)
 
 
 @pytest.mark.parametrize("split", ["caisplit", "zetasplit", "catrpnsplit"])

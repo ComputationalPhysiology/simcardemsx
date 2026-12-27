@@ -57,8 +57,9 @@ dependencies = [
     # GRL step linearizes every state, also through intermediates (1.8 advanced v, cai
     # and the concentrations by forward Euler). 2.10.0 is the first release with
     # rush_larsen_2, 2.11.0 the first with compose, 2.12.0 the first with
-    # conservative_rush_larsen_2 (simcardemsx.ode_model.EP_SCHEME).
-    "gotranx>=2.12.0",
+    # conservative_rush_larsen_2 (simcardemsx.ode_model.EP_SCHEME), 2.13.0 the first with
+    # missing_values_increment (simcardemsx.ode_model.FLUX_EXCHANGE).
+    "gotranx>=2.13.0",
     "toml",
     "pydantic",
     "pydantic_pint",
@@ -100,7 +101,7 @@ demo = [
     "fenicsx-ldrb",
     "ukb-atlas",
     "circulation>=0.4.0",
-    "gotranx>=2.12.0",
+    "gotranx>=2.13.0",
     "odezoo",
     "pyvista",
     "imageio",
@@ -120,8 +121,8 @@ docs = [
     # Tutorials 7 and 8 fetch their cell models
     "odezoo",
     # gotranx.compose (2.11.0), which tutorials 7 and 8 compose their models with, and the EP
-    # scheme, conservative_rush_larsen_2 (2.12.0)
-    "gotranx>=2.12.0",
+    # scheme, conservative_rush_larsen_2 (2.12.0), and missing_values_increment (2.13.0)
+    "gotranx>=2.13.0",
     # Tutorials 7 and 8 render with pyvista, off screen: imageio writes the animations, and
     # trame-vtk turns a scene into the standalone vtk.js page each interactive view embeds.
     # Not through pyvista's export_html, which since pyvista 0.49 needs trame-pyvista, and

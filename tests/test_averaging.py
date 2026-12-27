@@ -5,7 +5,7 @@ import dolfinx
 import numpy as np
 import pytest
 
-from simcardemsx.averaging import make_averager
+from simcardemsx.averaging import basix_element, family_name, make_averager
 
 
 def _tet_volume(pts: np.ndarray) -> float:
@@ -149,3 +149,26 @@ def test_unsupported_target_raises():
     src = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("DG", 0)))
     with pytest.raises(NotImplementedError, match="DG"):
         make_averager(src, dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("DG", 1))))
+
+
+def test_basix_element_is_the_spaces_own_element():
+    """``basix_element`` gives the space's basix element, typed as one.
+
+    dolfinx nightly types ``FunctionSpace.ufl_element()`` as ufl's
+    ``AbstractFiniteElement``, which has no ``family_name``, ``degree`` or
+    ``discontinuous``; the helper narrows it to basix's element type.
+    """
+    import basix.ufl
+
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
+    quadrature = basix.ufl.quadrature_element(mesh.basix_cell(), value_shape=(), degree=4)
+    for V, label in [
+        (dolfinx.fem.functionspace(mesh, ("P", 1)), "P1"),
+        (dolfinx.fem.functionspace(mesh, ("DG", 0)), "DG0"),
+        (dolfinx.fem.functionspace(mesh, ("P", 2, (3,))), "P2"),
+        (dolfinx.fem.functionspace(mesh, quadrature), "quadrature4"),
+    ]:
+        element = basix_element(V)
+        assert element is V.ufl_element()
+        assert isinstance(element, basix.ufl._ElementBase)
+        assert f"{family_name(element)}{element.degree}" == label
