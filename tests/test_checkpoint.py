@@ -200,7 +200,9 @@ def _restart_matches_the_uninterrupted_run(
 
 
 def _rewrite(path, meta) -> None:
-    """Replace the JSON file ``path``, on rank 0 while the others wait."""
+    """Replace the JSON file ``path``, on rank 0 while the others wait, once every rank has
+    read what it needs of the old one."""
+    MPI.COMM_WORLD.barrier()
     on_rank0(MPI.COMM_WORLD, lambda: path.write_text(json.dumps(meta)))
 
 
