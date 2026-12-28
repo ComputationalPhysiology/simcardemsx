@@ -145,7 +145,8 @@ def test_dg0_average_of_a_within_cell_jump_is_bounded_and_matches_hand_computati
     # Sanity check on the test itself: the jump plane must actually cut through at
     # least one cell, or every f_q would be constant and this would collapse into a
     # weaker version of the "whole cell on one side" case already covered elsewhere.
-    assert saw_a_straddling_cell
+    # One rank's part may lie on one side only, so ask every rank.
+    assert mesh.comm.allreduce(saw_a_straddling_cell, op=MPI.LOR)
 
 
 def test_unsupported_target_raises():

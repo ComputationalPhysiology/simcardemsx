@@ -1,4 +1,5 @@
 import gc
+import hashlib
 import json
 import types
 from collections.abc import Callable, Mapping, Sequence
@@ -211,6 +212,41 @@ def pytest_runtest_setup(item):
         gc.collect()
         if item.get_closest_marker("serial"):
             pytest.skip("serial only")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _one_partition_per_mesh():
+    """Under MPI, a mesh built twice is partitioned alike.
+
+    The graph partitioner need not give the same mesh the same partition twice, and tests
+    that compare two runs dof by dof build the mesh of each. So the partition the real
+    partitioner gives a mesh first, ghosts included, is used for every later one with the
+    same cells.
+    """
+    if MPI.COMM_WORLD.size == 1:
+        yield
+        return
+    real = dolfinx.cpp.mesh.create_cell_partitioner
+    known: dict[tuple, Any] = {}
+
+    def create(*args, **kwargs):
+        partitioner = real(*args, **kwargs)
+
+        def partition(comm, n_parts, cell_types, cells):
+            digest = hashlib.sha256()
+            for part in cells:
+                digest.update(np.ascontiguousarray(part).tobytes())
+            key = (str(args), str(kwargs), comm.size, n_parts, str(cell_types), digest.digest())
+            # Collective, as the partitioner is: no rank may skip it alone.
+            if not comm.allreduce(key in known, op=MPI.LAND):
+                known[key] = partitioner(comm, n_parts, cell_types, cells)
+            return known[key]
+
+        return partition
+
+    dolfinx.cpp.mesh.create_cell_partitioner = create
+    yield
+    dolfinx.cpp.mesh.create_cell_partitioner = real
 
 
 @pytest.fixture(autouse=True, scope="session")

@@ -113,7 +113,8 @@ def test_a_mask_keeps_the_reference_where_it_is_zero():
     got = deformed(PulledBackConductivity(mesh, M, mask=mask))
     ncells = got.shape[0]
     inside = mask.x.array[:ncells] == 1.0
-    assert 0 < inside.sum() < ncells
+    # Over the whole mesh: one rank's part may lie on one side only.
+    assert 0 < mesh.comm.allreduce(int(inside.sum())) < mesh.comm.allreduce(ncells)
     np.testing.assert_allclose(
         got[inside],
         np.broadcast_to(pulled, got[inside].shape),

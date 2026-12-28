@@ -68,7 +68,7 @@ def _stimulus_tags(mesh):
     geom_x = mesh.geometry.x
     cells = mesh.geometry.dofmap[:ncells, :]
     chosen = np.flatnonzero(np.all(geom_x[cells, 0] <= STIM_X_MAX + 1e-12, axis=1))
-    assert chosen.size > 0
+    assert mesh.comm.allreduce(chosen.size) > 0
     return chosen.astype(np.int32)
 
 
