@@ -53,7 +53,7 @@ mpirun -n 2 python3 -m pytest --no-cov
 
 Write a test so that it holds on any number of processes: compare with a function of position or with an `allreduce`d value, not with one process's part, and write a file on process 0 only. Mark a test that cannot run there with `@pytest.mark.serial`; it is skipped under MPI.
 
-CI runs the suite in both the `stable` and the `nightly` DOLFINx containers, so a change must work with both. A new feature needs tests, and a bug fix needs a test that fails without the fix.
+CI runs the suite in the `v0.11.0`, `stable` and `nightly` DOLFINx containers, so a change must work with all three. A new feature needs tests, and a bug fix needs a test that fails without the fix.
 
 ## Documentation
 
