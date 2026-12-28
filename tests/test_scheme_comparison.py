@@ -565,6 +565,20 @@ def test_recorder_read_sidecar_refuses_another_time_and_changes_nothing(
     assert rec._t == 1.0
 
 
+def test_recorder_refuses_a_sidecar_of_the_older_point_order(record, split_modules, tmp_path):
+    """The same shape, but other points: continuing it would mix the two."""
+    backend, u = _backend(split_modules)
+    rec = record.Recorder(backend, tmp_path, run_info=_run_info(2.0), snapshot_every_ms=1.0)
+    _advance(backend, u, 2, 0.5, rec)
+    rec.write_sidecar(tmp_path, 1.0)
+    path = tmp_path / "restart_recorder_1.0.npz"
+    with np.load(path) as data:
+        old = {name: data[name] for name in data.files if name != "point_order"}
+    np.savez(path, **old)
+    with pytest.raises(ValueError, match="older version"):
+        rec.read_sidecar(tmp_path, 1.0)
+
+
 def test_finish_merges_extra(record, split_modules, tmp_path):
     backend, u = _backend(split_modules)
     rec = record.Recorder(backend, tmp_path, run_info=_run_info(1.0))

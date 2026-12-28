@@ -12,6 +12,8 @@ jobs:
     container: ${{ matrix.container }}
     env:
       DEB_PYTHON_INSTALL_LAYOUT: deb_system
+      # Open MPI (dolfinx's image) refuses more processes than the runner has cores
+      PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
 
     strategy:
       fail-fast: false
@@ -68,11 +70,13 @@ jobs:
     timeout-minutes: 120
     container:
       image: ghcr.io/fenics/dolfinx/dolfinx:stable
-      # MPICH's shared memory; the default 64 MB is easily filled
+      # MPI's shared memory; the default 64 MB is easily filled
       options: --shm-size=1g
     env:
       DEB_PYTHON_INSTALL_LAYOUT: deb_system
       OMP_NUM_THREADS: 1
+      # Open MPI (dolfinx's image) refuses more processes than the runner has cores
+      PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
 
     strategy:
       fail-fast: false

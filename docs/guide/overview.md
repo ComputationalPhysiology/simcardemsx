@@ -114,7 +114,9 @@ mpirun -n 4 python3 main.py --t-end 400
 - The examples' `post.py` runs in serial, on the output of any run.
 - Start a script with `simcardemsx.utils.run_collectively(main)`, as the examples do. It
   destroys the solvers at the same point on every process, without which a run can hang,
-  and an uncaught error stops every process.
+  and an uncaught error stops every process. A `finally` runs before that, so it must not
+  make a collective call when only one process failed; the examples check this in
+  `demo_io.finish`, which waits up to a minute for the other processes.
 - A solve that does not converge fails on every process, so the step is rolled back on
   all of them. An error raised inside a step on one process only cannot be rolled back,
   since the others are waiting in a solve: such a run hangs and must be stopped.

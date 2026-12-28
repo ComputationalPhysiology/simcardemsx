@@ -25,6 +25,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.mark.serial  # it searches the whole mesh for the nearest node
 def test_pv_point_is_in_the_run_frame():
     """The cached mesh is already in the run's frame (``load_geometry`` reads it
     rotated: "Geometry already aligned"), and the STLs are the atlas's, in mm. R maps

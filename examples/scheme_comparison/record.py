@@ -39,6 +39,11 @@ COLUMNS = [
 ]
 
 
+#: ``point_order`` of ``snapshots.npz`` and the sidecars: how the points of a field are
+#: ordered. Files written before the recorder ran under MPI have no ``point_order``; their
+#: points are in the order of one process's dofs.
+POINT_ORDER = "input cells"
+
 logger = logging.getLogger(__name__)
 
 HERE = Path(__file__).resolve().parent
@@ -219,6 +224,7 @@ class Recorder:
             "has_d_prev": np.array(self._d_prev is not None),
             "d_prev": np.empty(0) if self._d_prev is None else self._d_prev,
             "t": np.array(self._t),
+            "point_order": np.array(POINT_ORDER),
         }
         for name, values in self.snaps.items():
             arrays[f"snap_{name}"] = np.array(values, dtype=float) if values else np.empty((0, 0))
@@ -242,13 +248,20 @@ class Recorder:
     def read_sidecar(self, folder: Path, t_ms: float) -> None:
         """Take the rows and snapshots back from the file written at ``t_ms``.
 
-        Raises ``ValueError`` if the file's time is not ``t_ms``. Everything is read
+        Raises ``ValueError`` if the file's time is not ``t_ms``, or its points are not in
+        :data:`POINT_ORDER` (a run started before the recorder used it). Everything is read
         into locals first, so a refusal leaves the recorder as it was.
         """
         with np.load(self._sidecar(folder, t_ms)) as data:
             t = float(data["t"])
             if t != t_ms:
                 raise ValueError(f"The recorder's sidecar is of t = {t} ms, not {t_ms} ms")
+            if "point_order" not in data or str(data["point_order"]) != POINT_ORDER:
+                raise ValueError(
+                    "The recorder's sidecar was written by an older version, with its points "
+                    "in another order: this run cannot be continued. Run it again with "
+                    "--overwrite",
+                )
             # Column 1 is the Newton count: an int, as step() wrote it.
             rows = [[float(row[0]), int(row[1]), *map(float, row[2:])] for row in data["rows"]]
             newton = [int(n) for n in data["newton"]]
@@ -284,6 +297,7 @@ class Recorder:
             arrays = {k: np.array(v) for k, v in self.snaps.items()}
             arrays["t_ms"] = np.array(self.snap_t)
             arrays["weights"] = self.weights
+            arrays["point_order"] = np.array(POINT_ORDER)
             np.savez(self.outdir / "snapshots.npz", **arrays)  # type: ignore[arg-type]
         t_end = self.run_info["t_end_ms"]
         reached = failure is None and abs(self._t - t_end) <= 1e-9 * max(1.0, t_end)

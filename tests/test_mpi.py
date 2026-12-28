@@ -20,8 +20,10 @@ from simcardemsx.backends import GeneratedActivation
 from simcardemsx.interpolation import TransferOperator
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.results import RESULTS, CsvLog, ResultsWriter, prepare_output, read_results
+from simcardemsx.utils import same_on_every_rank
 
 COMM = MPI.COMM_WORLD
+EXAMPLES = Path(__file__).parents[1] / "examples"
 
 _TINY_ODE = """
 states("ep", v=0)
@@ -33,6 +35,25 @@ states("mechanics", XS=0)
 expressions("mechanics")
 dXS_dt = v - XS
 """
+
+
+def _import_example(name: str):
+    sys.path.insert(0, str(EXAMPLES))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(str(EXAMPLES))
+
+
+def _mpirun_2(script: Path, text: str, *args: str) -> subprocess.CompletedProcess:
+    """``text`` as ``script``, on two ranks; a deadlock is a ``TimeoutExpired``."""
+    script.write_text(text)
+    return subprocess.run(
+        ["mpirun", "-n", "2", sys.executable, str(script), *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
 
 
 @pytest.fixture
@@ -83,12 +104,7 @@ def test_transfer_between_independent_partitions_is_exact(source, target):
 
 def test_recorder_sees_the_whole_mesh(split_modules, tmp_path):
     """Its means, extrema and snapshots are the mesh's, not rank 0's part's."""
-    examples = Path(__file__).parents[1] / "examples"
-    sys.path.insert(0, str(examples))
-    try:
-        record = importlib.import_module("scheme_comparison.record")
-    finally:
-        sys.path.remove(str(examples))
+    record = _import_example("scheme_comparison.record")
     mesh = dolfinx.mesh.create_unit_cube(COMM, 3, 3, 3)
     backend = GeneratedActivation(
         split_modules["caisplit"].mechanics,
@@ -167,8 +183,8 @@ def test_a_results_file_of_another_partition_can_be_continued(tmp_path):
 @pytest.mark.skipif(shutil.which("mpirun") is None, reason="needs mpirun")
 def test_an_error_on_one_rank_ends_every_rank(tmp_path):
     """The other rank waits in a barrier the failed one never reaches."""
-    script = tmp_path / "script.py"
-    script.write_text(
+    result = _mpirun_2(
+        tmp_path / "script.py",
         "from mpi4py import MPI\n"
         "from simcardemsx.utils import run_collectively\n"
         "def main():\n"
@@ -177,11 +193,97 @@ def test_an_error_on_one_rank_ends_every_rank(tmp_path):
         "    MPI.COMM_WORLD.barrier()\n"
         "run_collectively(main)\n",
     )
-    result = subprocess.run(
-        ["mpirun", "-n", "2", sys.executable, str(script)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
     assert result.returncode != 0
     assert "only here" in result.stderr
+
+
+_FINISH = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from mpi4py import MPI
+examples, folder, failing = sys.argv[1:]
+sys.path.insert(0, examples)
+import demo_io
+from simcardemsx.utils import run_collectively
+demo_io.FAILURE_TIMEOUT_S = 2.0
+comm = MPI.COMM_WORLD
+solver = comm.Dup()  # a solve has a communicator of its own
+controller = SimpleNamespace(t=1.0, t_failed=None, backend=SimpleNamespace(step_pending=False))
+checkpointer = SimpleNamespace(controller=controller, history=[], write=lambda: None)
+
+def write_run(extra):
+    if comm.rank == 0:
+        (Path(folder) / "run.json").write_text("{}")
+
+def main():
+    failure = None
+    try:
+        if str(comm.rank) in failing:
+            raise OSError("disk full")
+        solver.barrier()
+    except OSError as error:
+        failure = repr(error)
+        raise
+    finally:
+        demo_io.finish(
+            None, checkpointer, [], failure=failure, t_fail_ms=None, timings={},
+            here=Path(folder), restart=False, write_run=write_run,
+        )
+
+run_collectively(main)
+"""
+
+
+@pytest.mark.serial
+@pytest.mark.skipif(shutil.which("mpirun") is None, reason="needs mpirun")
+@pytest.mark.parametrize("failing", ["0", "1", "01"])
+def test_a_failed_run_ends_and_writes_run_json_only_if_every_rank_failed(tmp_path, failing):
+    """An example's ``finally`` is collective: a rank that fails alone must not wait there
+    for the others, which wait for it in a solve."""
+    result = _mpirun_2(tmp_path / "s.py", _FINISH, str(EXAMPLES), str(tmp_path), failing)
+    assert result.returncode != 0
+    assert "disk full" in result.stderr
+    assert (tmp_path / "run.json").exists() == (failing == "01")
+
+
+def test_same_on_every_rank():
+    assert same_on_every_rank(COMM, 1)
+    assert same_on_every_rank(COMM, COMM.rank) == (COMM.size == 1)
+
+
+_SLAB_MESH = """
+import sys, time
+from pathlib import Path
+from mpi4py import MPI
+examples, folder = sys.argv[1:]
+sys.path[:0] = [examples, examples + "/slab"]
+import main as slab
+slab.HERE = Path(folder)
+if MPI.COMM_WORLD.rank == 1:
+    time.sleep(0.5)
+geo = slab.build_geometry(slab.model_settings("zeta", "pulled_back"))
+assert geo.mesh.comm.size == 2
+"""
+
+
+@pytest.mark.serial
+@pytest.mark.skipif(shutil.which("mpirun") is None, reason="needs mpirun")
+def test_the_slab_mesh_is_generated_once_when_a_rank_comes_late(tmp_path):
+    result = _mpirun_2(tmp_path / "s.py", _SLAB_MESH, str(EXAMPLES), str(tmp_path))
+    assert result.returncode == 0, result.stderr[-3000:]
+
+
+def test_rank_0_composes_and_its_failure_ends_every_rank(monkeypatch):
+    composed = _import_example("odefiles.composed")
+    calls = []
+
+    def offline(split):
+        calls.append(split)
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(composed, "odezoo", object())
+    monkeypatch.setattr(composed, "torord_land", offline)
+    with pytest.raises(SystemExit, match="Cannot compose the zeta split: no network"):
+        composed.composed_odefile("zeta")
+    assert COMM.allgather(len(calls)) == [1] + [0] * (COMM.size - 1)

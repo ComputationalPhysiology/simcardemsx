@@ -22,7 +22,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mpi4py import MPI
+
 import gotranx
+
+from simcardemsx.utils import on_rank0
 
 try:
     import odezoo
@@ -187,17 +191,22 @@ def cell_model_settings(split: str | None) -> dict[str, Any]:
 
 def composed_odefile(split: str) -> Path:
     """The composed ``split``'s ``.ode`` file (:func:`torord_land`), written into
-    ``COMPOSED_DIR`` (composed from odezoo once per process).
+    ``COMPOSED_DIR`` (composed from odezoo once per process). Collective: under MPI rank 0
+    alone fetches and composes, and if it fails every rank exits.
 
     Raises ``SystemExit`` with the reason, in :func:`demo_io.prepare_run`'s style, if
     odezoo is not installed or cannot fetch the models.
     """
-    if odezoo is None:
-        raise SystemExit(
-            f"The composed {split} split needs odezoo, which is not installed: "
-            "pip install odezoo (or the demo extra), or run a hand-made --odefile",
-        )
-    try:
-        return torord_land(split)
-    except RuntimeError as error:
-        raise SystemExit(f"Cannot compose the {split} split: {error}") from error
+
+    def compose_or_exit() -> Path:
+        if odezoo is None:
+            raise SystemExit(
+                f"The composed {split} split needs odezoo, which is not installed: "
+                "pip install odezoo (or the demo extra), or run a hand-made --odefile",
+            )
+        try:
+            return torord_land(split)
+        except RuntimeError as error:
+            raise SystemExit(f"Cannot compose the {split} split: {error}") from error
+
+    return on_rank0(MPI.COMM_WORLD, compose_or_exit)
