@@ -2,7 +2,6 @@
 without the cache (``examples/circulation_biv/meshes/ukb_mean_ed_clipped``)."""
 
 import importlib
-import json
 import sys
 from pathlib import Path
 
@@ -26,28 +25,30 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_pv_point_is_in_the_run_frame():
-    """The cached mesh is already in the run's frame (``load_geometry`` reads it
-    rotated: "Geometry already aligned"), and the STLs are the atlas's, in mm. R maps
+    """``load_geometry`` gives the mesh in the run's frame and records the rotation R to it
+    from the atlas's, whose STLs are in mm. R maps
     them onto it: the ventricular surfaces, rotated by R and scaled to metres, lie close
     to the run's mesh (the median distance to its nearest node is within its 10 mm
     edges), much closer than unrotated, and the valve lies just past the clipped base."""
     from scipy.spatial import cKDTree
 
-    R = np.array(json.loads((GEODIR / "info_geometry.json").read_text())["rotation_matrix"])
-    _, geometry = biv.load_geometry(GEODIR, MPI.COMM_WORLD, biv.model_settings())
+    geo, geometry = biv.load_geometry(GEODIR, MPI.COMM_WORLD, biv.model_settings())
+    R = np.array(geo.info["rotation_matrix"])
     tree = cKDTree(geometry.mesh.geometry.x)
 
     def vertices(name):
         lines = (GEODIR / name).read_text().splitlines()
         return np.array([[float(c) for c in x.split()[1:4]] for x in lines if "vertex" in x])
 
-    for name in ("LV_ED.stl", "RV_ED.stl", "EPI_ED.stl"):
+    # cardiac-geometriesx names the surfaces differently from 0.25 on
+    old, new = ("LV_ED.stl", "RV_ED.stl", "EPI_ED.stl"), ("LV_ENDO_ED.stl", "LV_EPI_ED.stl")
+    for name in old if (GEODIR / old[0]).exists() else new:
         points = vertices(name)
         rotated = np.median(tree.query(points @ R.T * 1e-3)[0])
         unrotated = np.median(tree.query(points * 1e-3)[0])
         assert rotated < 5e-3, name
         assert rotated < 0.75 * unrotated, name
-    assert tree.query(biv.pv_point(GEODIR))[0] < 20e-3
+    assert tree.query(biv.pv_point(GEODIR, R))[0] < 20e-3
 
 
 def test_durrer_frame_is_oriented():
@@ -57,9 +58,9 @@ def test_durrer_frame_is_oriented():
     posterior paraseptal sites)."""
     from beat.activation_sequence import HeartFrame
 
-    _, geometry = biv.load_geometry(GEODIR, MPI.COMM_WORLD, biv.model_settings())
+    geo, geometry = biv.load_geometry(GEODIR, MPI.COMM_WORLD, biv.model_settings())
     markers = geometry.markers
-    point = biv.pv_point(GEODIR)
+    point = biv.pv_point(GEODIR, np.array(geo.info["rotation_matrix"]))
     frame = HeartFrame.from_facet_tags(
         geometry.mesh,
         geometry.facet_tags,

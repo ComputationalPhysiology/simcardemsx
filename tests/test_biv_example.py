@@ -473,20 +473,41 @@ def test_pv_point_reads_an_ascii_stl(tmp_path):
     lines.append("endsolid pv")
     (tmp_path / "PV_ED.stl").write_text("\n".join(lines))
     R = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
-    (tmp_path / "info_geometry.json").write_text(json.dumps({"rotation_matrix": R}))
 
     centroid = (2 * np.array([2 / 3, 2 / 3, 0]) + 18 * np.array([2, 2, 4])) / 20
     expected = np.array(R) @ centroid * 1e-3
-    np.testing.assert_allclose(biv.pv_point(tmp_path), expected, rtol=1e-12)
+    np.testing.assert_allclose(biv.pv_point(tmp_path, np.array(R)), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_the_recorded_rotation_is_from_the_atlas_frame(stored):
+    """The cached mesh may already be rotated, and cardiac-geometriesx records only its last
+    rotation. Another version of it turned the cached mesh half a revolution when it was
+    read, and the pulmonary valve, placed by the first rotation alone, reversed the anterior
+    direction of Durrer's activation."""
+    first = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    second = np.diag([-1.0, 1.0, -1.0])
+
+    class Geometry:
+        info = {"rotation_matrix": first.tolist()} if stored else {}
+
+        def rotate(self, target_normal, base_marker):
+            assert (target_normal, base_marker) == ([1.0, 0.0, 0.0], "BASE")
+            self.info["rotation_matrix"] = second.tolist()
+            return self
+
+    geo = biv.rotate_base_normal(Geometry(), [1.0, 0.0, 0.0])
+    expected = second @ first if stored else second
+    np.testing.assert_array_equal(geo.info["rotation_matrix"], expected)
 
 
 def test_pv_point_refuses_a_missing_or_binary_stl(tmp_path):
     with pytest.raises(FileNotFoundError, match="PV_ED.stl is missing"):
-        biv.pv_point(tmp_path)
+        biv.pv_point(tmp_path, np.eye(3))
     # a binary STL: an 80-byte header, the triangle count and one 50-byte triangle
     (tmp_path / "PV_ED.stl").write_bytes(b"\xff" * 80 + (1).to_bytes(4, "little") + b"\x80" * 50)
     with pytest.raises(ValueError, match="binary STL"):
-        biv.pv_point(tmp_path)
+        biv.pv_point(tmp_path, np.eye(3))
 
 
 def _post_run(tmp_path, settings):
@@ -516,7 +537,7 @@ def test_post_refuses_a_run_from_before_the_ep_mesh(tmp_path, monkeypatch):
 def test_post_refuses_a_missing_or_binary_pv_stl(tmp_path, monkeypatch, stl):
     """post.py ends with the reason, not a traceback, when ``PV_ED.stl`` is missing or
     binary (the meshes and conductivities stubbed)."""
-    monkeypatch.setattr(post, "reference_geometry", lambda settings: (None, None))
+    monkeypatch.setattr(post, "reference_geometry", lambda settings: (None, None, None))
     monkeypatch.setattr(post, "read_ep", lambda settings, parent: None)
     monkeypatch.setattr(post, "run_conductivities", lambda settings, ep_mesh: {})
     geodir = tmp_path / "geodir"

@@ -342,13 +342,15 @@ def plot(columns: dict[str, np.ndarray], path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, np.ndarray]:
+def reference_geometry(
+    settings: Mapping[str, Any],
+) -> tuple[dolfinx.mesh.Mesh, np.ndarray, np.ndarray]:
     """The run's reference configuration and the end-diastolic one: the cached mesh as
     ``main.load_geometry`` gives it (rotated, in metres), deformed to the unloaded
     reference by the cached prestress (``main.read_prestress``), as ``settings`` describe
     the run. Returns that mesh and its P1 dofs' end-diastolic coordinates, shape
     ``(n, 3)``, before the deformation (in the order of the P1 space's dofs, as the
-    unloaded ones).
+    unloaded ones), and the rotation from the atlas frame to the mesh's.
 
     Raises ``FileNotFoundError``, naming the cache, if the mesh or the prestress is not
     in it, and ``ValueError`` if the cached operating point is not the run's
@@ -363,7 +365,7 @@ def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, 
             "and fenicsx-ldrb).",
         )
     comm = MPI.COMM_WORLD
-    _, geometry = biv.load_geometry(biv.GEODIR, comm, settings)
+    geo, geometry = biv.load_geometry(biv.GEODIR, comm, settings)
     EDV = {c: geometry.volume(c) for c in biv.CHAMBERS}
     cachedir = biv.GEODIR / "cache"
     biv.check_operating_point(
@@ -373,7 +375,7 @@ def reference_geometry(settings: Mapping[str, Any]) -> tuple[dolfinx.mesh.Mesh, 
     p1 = dolfinx.fem.functionspace(geometry.mesh, ("Lagrange", 1))
     x_ed = p1.tabulate_dof_coordinates().copy()
     geometry.deform(biv.read_prestress(geometry.mesh, cachedir, settings))
-    return geometry.mesh, x_ed
+    return geometry.mesh, x_ed, np.array(geo.info["rotation_matrix"])
 
 
 def reference_mesh(settings: Mapping[str, Any]) -> dolfinx.mesh.Mesh:
@@ -871,10 +873,10 @@ def main(argv: list[str] | None = None) -> None:
 
     try:
         ep_levels(settings)  # before the mesh is read
-        mesh, x_ed = reference_geometry(settings)
+        mesh, x_ed, rotation = reference_geometry(settings)
         ep = read_ep(settings, mesh)
         conductivities = run_conductivities(settings, ep_mesh)
-        anterior_point = biv.pv_point(biv.GEODIR)
+        anterior_point = biv.pv_point(biv.GEODIR, rotation)
     except (FileNotFoundError, ValueError) as error:
         raise SystemExit(str(error)) from error
     log = read_log(folder / "log.csv")
