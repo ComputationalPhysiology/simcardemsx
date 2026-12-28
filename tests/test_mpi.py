@@ -14,7 +14,7 @@ from mpi4py import MPI
 import dolfinx
 import numpy as np
 import pytest
-from conftest import _f0
+from conftest import _f0, _unit_cube
 
 from simcardemsx.backends import GeneratedActivation
 from simcardemsx.interpolation import TransferOperator
@@ -148,7 +148,8 @@ def test_output_folder_and_log_are_shared(tmp_path):
 
 
 def _linear(comm, degree: int, t: float) -> dolfinx.fem.Function:
-    mesh = dolfinx.mesh.create_unit_cube(comm, 3, 3, 3)
+    alone = comm.size == 1
+    mesh = dolfinx.mesh.create_unit_cube(comm, 3, 3, 3) if alone else _unit_cube(3)
     f = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("Lagrange", degree)))
     f.interpolate(lambda x: t + x[0] + 10 * x[1] + 100 * x[2])
     return f

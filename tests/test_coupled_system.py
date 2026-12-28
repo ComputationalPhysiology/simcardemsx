@@ -6,20 +6,14 @@ That values actually cross through the controller is gate 5, in
 
 import warnings
 
-from mpi4py import MPI
-
 import dolfinx
 import numpy as np
 import pytest
-from conftest import _assert_same_values
+from conftest import _assert_same_values, _unit_cube
 
 from simcardemsx.backends import GeneratedActivation
 from simcardemsx.conductivity import ReferenceConductivity
 from simcardemsx.controller import SimulationController
-
-
-def _unit_cube(n: int) -> dolfinx.mesh.Mesh:
-    return dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, n, n, n)
 
 
 def test_quadrature_degree_mismatch_raises(split_modules, make_ep_solver, make_mechanics):

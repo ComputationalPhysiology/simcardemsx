@@ -10,23 +10,17 @@ from __future__ import annotations
 
 import json
 
-from mpi4py import MPI
-
 import crossbridge
 import dolfinx
 import numpy as np
 import pytest
-from conftest import _f0, calcium
+from conftest import _f0, _unit_cube, calcium
 
 from simcardemsx.backends import CrossbridgeSegregated, GeneratedActivation
 from simcardemsx.checkpoint import Checkpointable
 
 STRETCHES = [1.0, 1.02, 1.05, 1.03, 0.98, 0.97]
 DT = 1.0
-
-
-def _mesh() -> dolfinx.mesh.Mesh:
-    return dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
 
 
 def _displacement(mesh) -> dolfinx.fem.Function:
@@ -73,7 +67,7 @@ def _assert_same(a, b) -> None:
 
 
 def _generated(mech, scheme):
-    mesh = _mesh()
+    mesh = _unit_cube(1)
     backend = GeneratedActivation(mech, mesh, _f0(mesh), quadrature_degree=2, scheme=scheme)
     u = _displacement(mesh)
     backend.register(u)
@@ -182,7 +176,7 @@ def test_generated_activation_refuses_other_state_names(split_modules):
 
 
 def _crossbridge(model, f0_mesh=None):
-    mesh = _mesh()
+    mesh = _unit_cube(1)
     backend = CrossbridgeSegregated(
         f0=_f0(mesh),
         mesh=mesh,

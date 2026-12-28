@@ -46,6 +46,7 @@ from conftest import (
     _assert_same_state,
     _coupled_state,
     _crossbridge_factory,
+    _unit_cube,
     _vary_potential,
 )
 
@@ -72,10 +73,6 @@ N, K = 6, 3
 P = {"split": "zetasplit", "scheme": "monolithic"}
 
 _Build = Callable[[], SimulationController]
-
-
-def _unit_cube(n: int) -> dolfinx.mesh.Mesh:
-    return dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, n, n, n)
 
 
 @pytest.fixture
@@ -108,9 +105,8 @@ def build(
         ep: Literal["monodomain", "re+", "re-"] = "monodomain",
     ) -> SimulationController:
         modules = split_modules[split]
-        ep_mesh = _unit_cube(3)
+        ep_mesh = _unit_cube(3, side=0.01 if dynamic else 1.0)
         if dynamic:
-            ep_mesh.geometry.x[:] *= 0.01
             problem, backend = make_dynamic_mechanics(
                 modules.mechanics,
                 dt_ms=DT_MECH,

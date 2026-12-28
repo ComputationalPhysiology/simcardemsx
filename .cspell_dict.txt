@@ -667,5 +667,3 @@ isend
 iprobe
 waitall
 partitioner
-ascontiguousarray
-tobytes

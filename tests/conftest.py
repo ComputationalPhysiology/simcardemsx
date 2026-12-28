@@ -1,5 +1,4 @@
 import gc
-import hashlib
 import json
 import types
 from collections.abc import Callable, Mapping, Sequence
@@ -214,39 +213,31 @@ def pytest_runtest_setup(item):
             pytest.skip("serial only")
 
 
-@pytest.fixture(autouse=True, scope="session")
-def _one_partition_per_mesh():
-    """Under MPI, a mesh built twice is partitioned alike.
+#: The meshes :func:`_unit_cube` shares under MPI, by ``(n, side)``.
+_SHARED_CUBES: dict[tuple[int, float], dolfinx.mesh.Mesh] = {}
 
-    The graph partitioner need not give the same mesh the same partition twice, and tests
-    that compare two runs dof by dof build the mesh of each. So the partition the real
-    partitioner gives a mesh first, ghosts included, is used for every later one with the
-    same cells.
+
+def _unit_cube(n: int, side: float = 1.0) -> dolfinx.mesh.Mesh:
+    """A cube of ``n`` cells a side, for tests that build a run twice and compare the two
+    dof by dof. Do not move its nodes: ``side`` scales it.
+
+    Under MPI the same mesh each time: the graph partitioner need not give two meshes of
+    the same cells the same partition, and then their dofs do not correspond.
     """
-    if MPI.COMM_WORLD.size == 1:
-        yield
-        return
-    real = dolfinx.cpp.mesh.create_cell_partitioner
-    known: dict[tuple, Any] = {}
+    mesh = _SHARED_CUBES.get((n, side))
+    if mesh is None:
+        mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, n, n, n)
+        mesh.geometry.x[:] *= side
+        if MPI.COMM_WORLD.size > 1:
+            _SHARED_CUBES[n, side] = mesh
+    return mesh
 
-    def create(*args, **kwargs):
-        partitioner = real(*args, **kwargs)
 
-        def partition(comm, n_parts, cell_types, cells):
-            digest = hashlib.sha256()
-            for part in cells:
-                digest.update(np.ascontiguousarray(part).tobytes())
-            key = (str(args), str(kwargs), comm.size, n_parts, str(cell_types), digest.digest())
-            # Collective, as the partitioner is: no rank may skip it alone.
-            if not comm.allreduce(key in known, op=MPI.LAND):
-                known[key] = partitioner(comm, n_parts, cell_types, cells)
-            return known[key]
-
-        return partition
-
-    dolfinx.cpp.mesh.create_cell_partitioner = create
+@pytest.fixture(autouse=True, scope="session")
+def _release_shared_cubes():
+    """Destroy the shared meshes before MPI is finalized."""
     yield
-    dolfinx.cpp.mesh.create_cell_partitioner = real
+    _SHARED_CUBES.clear()
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -713,8 +704,7 @@ def _dynamic_mechanics(
     quadrature_degree)`` (``mech_module`` and ``scheme`` are then not read). The
     reference and the alpha_f variant treat either the same way.
     """
-    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 1, 1, 1)
-    mesh.geometry.x[:] *= 0.01
+    mesh = _unit_cube(1, side=0.01)
     geometry = pulse.Geometry(mesh=mesh, metadata={"quadrature_degree": quadrature_degree})
     f0 = dolfinx.fem.Constant(mesh, np.array([1.0, 0.0, 0.0]))
     s0 = dolfinx.fem.Constant(mesh, np.array([0.0, 1.0, 0.0]))

@@ -22,12 +22,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
-from mpi4py import MPI
-
 import dolfinx
 import numpy as np
 import pytest
-from conftest import _assert_same_state, _coupled_state, _FailOnce, _vary_potential
+from conftest import _assert_same_state, _coupled_state, _FailOnce, _unit_cube, _vary_potential
 
 from simcardemsx.checkpoint import (
     CycleState,
@@ -42,10 +40,6 @@ from simcardemsx.mechanics import Cycle, Solve
 DT_EP = 0.05
 DT_MECH = 1.0
 SPLIT = "zetasplit"
-
-
-def _unit_cube(n: int) -> dolfinx.mesh.Mesh:
-    return dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, n, n, n)
 
 
 @dataclass
