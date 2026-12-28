@@ -212,6 +212,44 @@ def test_mesh_digest_sees_a_turned_mesh():
     assert biv.mesh_digest(shifted) != digest
 
 
+@pytest.mark.parametrize("suffix", ["", "_ENDO"])
+def test_the_chambers_are_lv_and_rv_whatever_the_atlas_calls_them(tmp_path, suffix):
+    """ukb-atlas 2 marks the endocardia ``LV_ENDO``/``RV_ENDO``, before that ``LV``/``RV``.
+    The example looks up the latter, which also name the cavities, so a mesh of either is
+    read with them."""
+    from mpi4py import MPI
+
+    import dolfinx
+
+    import cardiac_geometries
+
+    settings = biv.model_settings()
+    mesh = dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, 2, 2, 2)
+    boundary = dolfinx.mesh.locate_entities_boundary(mesh, 2, lambda x: np.full(x.shape[1], True))
+    x, y, _ = dolfinx.mesh.compute_midpoints(mesh, 2, boundary).T
+    tags = np.select([np.isclose(x, 1), np.isclose(x, 0), np.isclose(y, 0)], [4, 1, 2], 3)
+    space = settings["geometry"]["fibres"]["space"]
+    V = cardiac_geometries.utils.space_from_string(space, mesh, dim=3)
+    fibres = {name: dolfinx.fem.Function(V) for name in ("f0", "s0", "n0")}
+    for axis, fibre in enumerate(fibres.values()):
+        fibre.x.array[axis::3] = 1.0
+    others = {"EPI": (3, 2), "BASE": (4, 2)}
+    cardiac_geometries.geometry.save_geometry(
+        path=tmp_path / "geometry.h5",
+        mesh=mesh,
+        ffun=dolfinx.mesh.meshtags(mesh, 2, boundary, tags.astype(np.int32)),
+        markers={f"LV{suffix}": (1, 2), f"RV{suffix}": (2, 2), **others},
+        **fibres,
+        unit="mm",
+    )
+
+    geo, geometry = biv.load_geometry(tmp_path, MPI.COMM_WORLD, settings)
+
+    expected = {"LV": (1, 2), "RV": (2, 2), **others}
+    for markers in (geo.markers, geometry.markers):
+        assert {name: tuple(marker) for name, marker in markers.items()} == expected
+
+
 def test_a_stale_operating_point_is_discarded(tmp_path):
     """A cache without the record (one written by pulse 0.11.1, say) or with another
     fingerprint loses the circuit's state, its standalone output and the prestress, and

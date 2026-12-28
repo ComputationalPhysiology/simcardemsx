@@ -776,9 +776,17 @@ def rotate_base_normal(
     return geo
 
 
+def chamber_markers(markers: Mapping[str, Any]) -> dict[str, Any]:
+    """``markers`` with the endocardia named by :data:`CHAMBERS`, which ukb-atlas 2 calls
+    ``LV_ENDO`` and ``RV_ENDO``."""
+    names = {f"{chamber}_ENDO": chamber for chamber in CHAMBERS}
+    return {names.get(name, name): marker for name, marker in markers.items()}
+
+
 def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, Any]):
     """The cached mesh, rotated so the base normal is ``run_settings``' (x), in metres,
-    with the mechanics' quadrature degree.
+    with the mechanics' quadrature degree and the endocardia marked ``LV`` and ``RV``
+    (:func:`chamber_markers`).
 
     Rotated after loading, as in the demo, as well as in :func:`generate_mesh`: the
     orientation is then a property of the mesh solved on, and the sliding-base condition
@@ -811,6 +819,7 @@ def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
             f"delete {geodir} to generate it again",
         )
     geo = rotate_base_normal(geo, target)
+    geo.markers = chamber_markers(geo.markers)
     geo.mesh.geometry.x[:] *= 1e-3  # mm -> m: the chamber coupling assumes metres
     geometry = pulse.HeartGeometry.from_cardiac_geometries(
         geo,
