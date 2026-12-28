@@ -11,9 +11,11 @@ from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, NamedTuple
 
+from mpi4py import MPI
+
 import gotranx
 
-from .utils import load_module_from_path
+from .utils import load_module_from_path, on_rank0
 
 if TYPE_CHECKING:
     import beat.c_backend
@@ -74,7 +76,13 @@ def _read_stamp(output_dir: Path) -> dict[str, str] | None:
         return None
 
 
-def generate_ode_code(odefile: Path, output_dir: Path, *, force: bool = False) -> ODEModulePaths:
+def generate_ode_code(
+    odefile: Path,
+    output_dir: Path,
+    *,
+    force: bool = False,
+    comm: MPI.Comm = MPI.COMM_WORLD,
+) -> ODEModulePaths:
     """
     Pre-processing step: Generates EP and Mechanics Python modules
     from a gotranx ODE file and writes them to the specified directory.
@@ -105,12 +113,24 @@ def generate_ode_code(odefile: Path, output_dir: Path, *, force: bool = False) -
     :func:`_stamp` (the ``.ode`` file's content, gotranx's version and this module's
     source), they are reused as they are. The stamp is written after both modules, so a
     generation that was interrupted is never reused. ``force=True`` regenerates anyway.
+
+    Collective over ``comm``: rank 0 generates, and the others wait for it, so
+    ``output_dir`` must be one that every rank sees. Pass ``MPI.COMM_SELF`` to generate
+    from one rank alone.
     """
     output_dir = Path(output_dir)
+    paths = ODEModulePaths(
+        ep=output_dir / "ep_model.py",
+        mechanics=output_dir / "mechanics_model.py",
+    )
+    on_rank0(comm, lambda: _generate(Path(odefile), output_dir, paths, force))
+    return paths
+
+
+def _generate(odefile: Path, output_dir: Path, paths: ODEModulePaths, force: bool) -> None:
+    """:func:`generate_ode_code` on one process."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    ep_module_file = output_dir / "ep_model.py"
-    mechanics_module_file = output_dir / "mechanics_model.py"
-    paths = ODEModulePaths(ep=ep_module_file, mechanics=mechanics_module_file)
+    ep_module_file, mechanics_module_file = paths
 
     stamp = _stamp(odefile)
     if (
@@ -119,7 +139,7 @@ def generate_ode_code(odefile: Path, output_dir: Path, *, force: bool = False) -
         and mechanics_module_file.is_file()
         and _read_stamp(output_dir) == stamp
     ):
-        return paths
+        return
     (output_dir / STAMP_FILE).unlink(missing_ok=True)
 
     ode = gotranx.load_ode(odefile)
@@ -151,22 +171,57 @@ def generate_ode_code(odefile: Path, output_dir: Path, *, force: bool = False) -
     ep_module_file.write_text(code_ep)
 
     (output_dir / STAMP_FILE).write_text(json.dumps(stamp, indent=2) + "\n")
-    return paths
 
 
-def load_ode_modules(odefile: Path, output_dir: Path, *, force: bool = False) -> ODEModules:
+def load_ode_modules(
+    odefile: Path,
+    output_dir: Path,
+    *,
+    force: bool = False,
+    comm: MPI.Comm = MPI.COMM_WORLD,
+) -> ODEModules:
     """Generate both ODE modules from ``odefile`` and load them.
 
     Use this rather than calling :func:`generate_ode_code` and loading only
     ``ep_model``: the split is described jointly by the two modules, and
     :func:`simcardemsx.transfer_plan.resolve` needs both to say what crosses.
     The generated code is cached in ``output_dir`` (see :func:`generate_ode_code`).
+    Collective over ``comm``: rank 0 generates, every rank loads.
     """
-    paths = generate_ode_code(odefile, output_dir, force=force)
+    paths = generate_ode_code(odefile, output_dir, force=force, comm=comm)
     return ODEModules(
         ep=load_module_from_path("ep_model", paths.ep),
         mechanics=load_module_from_path("mechanics_model", paths.mechanics),
     )
+
+
+def _generate_c_source(odefile: Path, output_dir: Path) -> None:
+    """Write the C source of the EP step and its stamp, unless a matching pair is there."""
+    import beat
+    import beat.c_backend
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    source_file = output_dir / C_SOURCE_FILE
+    stamp_file = output_dir / C_STAMP_FILE
+    stamp = {**_stamp(odefile), "beat": beat.__version__}
+    try:
+        stored = json.loads(stamp_file.read_text())
+        stored.pop("counts")
+    except (OSError, ValueError, KeyError, AttributeError):
+        # a stamp written before the counts were recorded regenerates too
+        stored = None
+    if source_file.is_file() and stored == stamp:
+        return
+    stamp_file.unlink(missing_ok=True)
+    ode = gotranx.load_ode(odefile)
+    ep_ode = ode - ode.get_component("mechanics")
+    source_file.write_text(beat.c_backend.generate_c_code(ep_ode, EP_SCHEME))
+    counts = {
+        "states": ep_ode.num_states,
+        "parameters": ep_ode.num_parameters,
+        "missing_variables": len(ep_ode.missing_variables),
+    }
+    stamp_file.write_text(json.dumps({**stamp, "counts": counts}, indent=2) + "\n")
 
 
 def compile_ep_scheme(
@@ -175,6 +230,7 @@ def compile_ep_scheme(
     ep_module: ModuleType,
     *,
     threads: int = 1,
+    comm: MPI.Intracomm = MPI.COMM_WORLD,
 ) -> "beat.c_backend.CScheme":
     """Compile the EP half's :data:`EP_SCHEME` step with beat's C backend.
 
@@ -194,6 +250,9 @@ def compile_ep_scheme(
     library, or ``RuntimeError`` names the first count or name that differs.
     ``threads > 1`` runs the point loop with OpenMP (``RuntimeError`` without it); the
     points are independent, so the result does not depend on it.
+
+    Collective over ``comm``: rank 0 generates the source and compiles it, and every
+    rank loads the library, so ``output_dir`` must be one that every rank sees.
     """
     import beat
     import beat.c_backend
@@ -204,30 +263,9 @@ def compile_ep_scheme(
         raise RuntimeError(f"threads={threads} needs OpenMP, which the C compiler lacks")
 
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    source_file = output_dir / C_SOURCE_FILE
-    stamp_file = output_dir / C_STAMP_FILE
-    stamp = {**_stamp(odefile), "beat": beat.__version__}
-    try:
-        stored = json.loads(stamp_file.read_text())
-        counts = stored.pop("counts")
-    except (OSError, ValueError, KeyError, AttributeError):
-        # a stamp written before the counts were recorded regenerates too
-        stored = counts = None
-    if source_file.is_file() and stored == stamp:
-        source = source_file.read_text()
-    else:
-        stamp_file.unlink(missing_ok=True)
-        ode = gotranx.load_ode(odefile)
-        ep_ode = ode - ode.get_component("mechanics")
-        source = beat.c_backend.generate_c_code(ep_ode, EP_SCHEME)
-        counts = {
-            "states": ep_ode.num_states,
-            "parameters": ep_ode.num_parameters,
-            "missing_variables": len(ep_ode.missing_variables),
-        }
-        source_file.write_text(source)
-        stamp_file.write_text(json.dumps({**stamp, "counts": counts}, indent=2) + "\n")
+    on_rank0(comm, lambda: _generate_c_source(Path(odefile), output_dir))
+    source = (output_dir / C_SOURCE_FILE).read_text()
+    counts = json.loads((output_dir / C_STAMP_FILE).read_text())["counts"]
 
     missing = getattr(ep_module, "missing", {})
     for key, names in (
@@ -249,6 +287,7 @@ def compile_ep_scheme(
         cache_dir=output_dir / "c_backend",
         openmp=threads > 1,
         num_threads=threads if threads > 1 else None,
+        comm=comm,
     )
     for kind, names, index_of in (
         ("state", ep_module.state, scheme.state_index),

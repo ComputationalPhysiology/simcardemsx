@@ -69,6 +69,7 @@ from simcardemsx.conductivity import Conductivity, PulledBackConductivity, Refer
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
+from simcardemsx.utils import run_collectively
 
 HERE = Path(__file__).resolve().parent
 # scheme_comparison and demo_io sit next to this example, not in the installed package.
@@ -154,7 +155,6 @@ COMPRESSIBILITY = "Incompressible"
 BCS = {"X0": "u_x = 0", "Y0": "u_y = 0", "Z0": "u_z = 0", "base": "free"}
 
 EP_RESULTS = ("v", "cai")
-MECHANICS_RESULTS = ("u", "lmbda", "tension_kPa", "stiffness_kPa")
 LOG_FIELDS = ("t_ms", "newton_iterations", "lmbda_mean", "Ta_mean_kPa")
 #: Everything a run writes into its output folder, and so what --overwrite deletes.
 OUTPUT_ARTIFACTS = (*ARTIFACTS, *demo_io.RECORDER_ARTIFACTS)
@@ -974,7 +974,7 @@ def main(argv: list[str] | None = None):
         log,
         results,
         restart=args.restart,
-        result_names=[*EP_RESULTS, *MECHANICS_RESULTS],
+        result_functions={**ep_fields, **mechanics_fields},
         write_initial=write_initial,
     )
 
@@ -1043,4 +1043,4 @@ def main(argv: list[str] | None = None):
 
 
 if __name__ == "__main__":
-    main()
+    run_collectively(main)

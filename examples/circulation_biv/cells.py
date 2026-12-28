@@ -22,6 +22,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 
+from mpi4py import MPI
+
 import beat
 import beat.single_cell
 import gotranx
@@ -30,7 +32,7 @@ from beat.conduction_velocity import calibrate_conductivities
 from beat.conductivities import default_conductivities
 
 from simcardemsx.ode_model import EP_SCHEME
-from simcardemsx.utils import load_module_from_path
+from simcardemsx.utils import load_module_from_path, on_rank0
 
 logger = logging.getLogger(__name__)
 
@@ -47,14 +49,25 @@ FULL_MODEL_FILE = "full_model.py"
 FULL_STAMP_FILE = "full_model.json"
 
 
-def full_cell_model(odefile: Path, outdir: Path) -> ModuleType:
+def full_cell_model(
+    odefile: Path,
+    outdir: Path,
+    comm: MPI.Intracomm = MPI.COMM_WORLD,
+) -> ModuleType:
     """The whole ``.ode`` file as one module, with ``EP_SCHEME``, loaded from ``outdir``.
+    Collective on ``comm``: rank 0 generates it, and every rank loads it.
 
     Like ``generate_ode_code``'s cache, it regenerates only when the stamp (the file's
     sha256, gotranx's version and ``EP_SCHEME``) differs, and the stamp is written after
     the module.
     """
     outdir = Path(outdir)
+    on_rank0(comm, lambda: _generate_full_model(Path(odefile), outdir))
+    return load_module_from_path("full_model", outdir / FULL_MODEL_FILE)
+
+
+def _generate_full_model(odefile: Path, outdir: Path) -> None:
+    """:func:`full_cell_model`'s generation, on one process."""
     outdir.mkdir(parents=True, exist_ok=True)
     module_file = outdir / FULL_MODEL_FILE
     stamp_file = outdir / FULL_STAMP_FILE
@@ -73,7 +86,6 @@ def full_cell_model(odefile: Path, outdir: Path) -> ModuleType:
         code = gotranx.cli.gotran2py.get_code(ode, scheme=[gotranx.schemes.Scheme[EP_SCHEME]])
         module_file.write_text(code)
         stamp_file.write_text(json.dumps(stamp, indent=2) + "\n")
-    return load_module_from_path("full_model", module_file)
 
 
 def cell_parameters(model, values: Mapping[str, float], celltype: int) -> np.ndarray:
@@ -98,7 +110,7 @@ def steady_states(
 
     Pacing starts from the model's defaults with ``composed.initial_states`` applied, and
     ``get_steady_state`` caches each cell type under ``cachedir/<name>`` by a hash of its
-    inputs.
+    inputs. It writes files, so under MPI call it on one process.
     """
     out: dict[int, np.ndarray] = {}
     for name, celltype in CELLTYPES.items():
@@ -148,8 +160,6 @@ def calibration_slab_dx(h_mm: float) -> float:
     conductivities came out too large and the EP mesh conducted faster than the targets.
     This finds ``dx`` by fixed-point iteration on the slab's own mean edge.
     """
-    from mpi4py import MPI
-
     from beat.geometry import get_3D_slab_mesh
 
     from .ep_mesh import mean_edge_length
@@ -224,6 +234,9 @@ def calibrate(
     another fingerprint, or none, is recomputed and overwritten, with a log line, and the
     wall time is logged. The file is written to a temporary file of this process's in the
     same folder and renamed, so a concurrent run never reads it half written.
+
+    The slab is this process's own (``COMM_SELF``), so the result does not depend on the
+    number of processes: under MPI call it on one.
     """
     path = Path(path)
     slab_dx = calibration_slab_dx(h_mm)
@@ -256,6 +269,7 @@ def calibrate(
         v_index=model.state["v"],
         dx=slab_dx,
         dt=dt_ms,
+        comm=MPI.COMM_SELF,
     )
     out = {
         "conductivities": {

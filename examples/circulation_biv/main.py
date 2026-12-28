@@ -124,8 +124,10 @@ still builds the problem, and reads the circuit's operating point and the prestr
 from the cache, but skips the inflation and the initial state of the problem and the
 backend, which the checkpoint replaces.
 
-Serial only: the cavity pressures and the circuit's states are read as ``x.array[0]``,
-which assumes one rank holds them.
+It runs under MPI too (``mpirun -n <n> python3 main.py``), writing the same files, which
+``post.py`` reads in serial. Rank 0 alone builds whatever is not cached yet
+(:func:`prepare_caches`, the steady states and the calibration), so the caches do not
+depend on the number of processes.
 
 The mesh, the circuit's operating point and the prestressed displacement are cached
 under ``meshes/``. The mesh is keyed only by whether it exists; delete that directory
@@ -202,6 +204,7 @@ from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.mechanics import CirculationClock
 from simcardemsx.ode_model import EP_SCHEME, compile_ep_scheme, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
+from simcardemsx.utils import on_rank0, run_collectively
 
 logger = logging.getLogger(__name__)
 
@@ -317,7 +320,6 @@ CALIBRATION_FILE = "calibration.json"
 SNES_ATOL = 1e-9
 
 EP_RESULTS = ("v", "cai")
-MECHANICS_RESULTS = ("u", "lmbda", "tension_kPa", "stiffness_kPa")
 #: Everything a run writes into its output folder, and so what --overwrite deletes.
 OUTPUT_ARTIFACTS = (
     *ARTIFACTS,
@@ -879,7 +881,10 @@ def mesh_digest(mesh: dolfinx.mesh.Mesh) -> str:
 
     The prestress is a vector field in the mesh's frame, so a mesh turned in another way
     (cardiac-geometriesx 0.25.0's ``rotate`` turned this one half a revolution about z) has
-    the same volumes and settings but another prestress. Serial only, as the example."""
+    the same volumes and settings but another prestress. ``mesh`` must be on one process
+    (``ValueError`` otherwise)."""
+    if mesh.comm.size > 1:
+        raise ValueError("mesh_digest needs the whole mesh on one process")
     order = np.argsort(mesh.geometry.input_global_indices)
     nm = np.rint(mesh.geometry.x[order] * 1e9).astype(np.int64)
     return hashlib.sha256(nm.tobytes()).hexdigest()
@@ -1044,6 +1049,7 @@ def read_prestress(
         raise FileNotFoundError(f"No prestress in the cache: {fname} does not exist")
     u_pre = dolfinx.fem.Function(_vector_space(mesh, run_settings["mechanics"]["u_space"]))
     io4dolfinx.read_function(fname, u_pre, time=0.0, name="u_pre", backend=IO_BACKEND)
+    u_pre.x.scatter_forward()
     return u_pre
 
 
@@ -1134,6 +1140,44 @@ def inflate(
     return inflation
 
 
+@dataclasses.dataclass(frozen=True)
+class OperatingPoint:
+    """What :func:`prepare_caches` computes and the run starts from: the mesh's
+    end-diastolic volumes (m^3), the circuit's state (circuit units) and its
+    end-diastolic pressures (kPa)."""
+
+    EDV: dict[str, float]
+    circ_state: dict[str, float]
+    p_ED: dict[str, float]
+
+
+def prepare_caches(cachedir: Path, levels: int, run_settings: Mapping[str, Any]) -> OperatingPoint:
+    """Build, on this process alone, whatever the run reads back from the cache and is not
+    there yet: the mesh, the circuit's operating point, the prestress and the EP mesh
+    refined ``levels`` times.
+
+    Everything here is on ``COMM_SELF``, so the caches and the fingerprint they are kept
+    by do not depend on the number of processes. Under MPI, call it through
+    :func:`simcardemsx.utils.on_rank0`; every rank then reads its part of each cache.
+    """
+    comm = MPI.COMM_SELF
+    cachedir.mkdir(parents=True, exist_ok=True)
+    if cached_mesh(GEODIR) is None:
+        generate_mesh(GEODIR, comm, run_settings)
+    geo, geometry = load_geometry(GEODIR, comm, run_settings)
+    EDV = {c: geometry.volume(c) for c in CHAMBERS}
+    fingerprint = operating_point_fingerprint(EDV, run_settings, mesh_digest(geometry.mesh))
+    discard_stale_operating_point(cachedir, fingerprint)
+    circ_state, p_ED = circuit_operating_point(EDV, cachedir, comm, run_settings)
+    u_pre = prestress(geometry, geo, p_ED, cachedir, comm, run_settings)
+    write_operating_point(cachedir, fingerprint)
+    if not (ep_mesh_folder(levels) / ep_mesh.METADATA_FILE).exists():
+        # Refined after the unloading, so the EP mesh is nested in the mechanics mesh.
+        geometry.deform(u_pre)
+        load_ep_mesh(geometry, levels, comm, run_settings)
+    return OperatingPoint(EDV=EDV, circ_state=circ_state, p_ED=p_ED)
+
+
 # ---------------------------------------------------------------------------
 # EP
 # ---------------------------------------------------------------------------
@@ -1213,7 +1257,8 @@ def load_ep_mesh(
     times with ``run_settings``' fibres and layers. It is built into
     :func:`ep_mesh_folder` if it is not cached there, and read back from the cache either
     way, so every run and ``post.py`` see one numbering. The cell tag is ``Wall``
-    everywhere.
+    everywhere. The build is serial: under MPI :func:`prepare_caches` has built it, on
+    ``COMM_SELF``, before any rank reads it (``ValueError`` if it has not).
 
     A cache of another recipe, one not nested in ``geometry``'s mesh (the mesh or the
     prestress changed after it was built) or one without its ``ep_mesh.h5`` ends the run
@@ -1223,6 +1268,8 @@ def load_ep_mesh(
     recipe = run_settings["ep"]["mesh"]
     layer_sizes = (recipe["layers"]["endo_size"], recipe["layers"]["epi_size"])
     if not (folder / ep_mesh.METADATA_FILE).exists():
+        if comm.size > 1:
+            raise ValueError(f"{folder} holds no EP mesh, and it is built on one process only")
         start = time.perf_counter()
         logger.info(f"Building the EP mesh, refined {levels} times, into {folder}...")
         mesh = geometry.mesh
@@ -1626,14 +1673,11 @@ def main(argv: list[str] | None = None):
     start_total = time.perf_counter()
     args = parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO)
+    comm = MPI.COMM_WORLD
+    logging.basicConfig(level=logging.INFO if comm.rank == 0 else logging.WARNING)
     for lib in ("numba", "matplotlib", "scifem"):
         logging.getLogger(lib).setLevel(logging.WARNING)
 
-    comm = MPI.COMM_WORLD
-    if comm.size > 1:
-        # The cavity pressures and the circuit's states are read as x.array[0].
-        raise SystemExit("circulation_biv runs in serial only")
     outdir: Path = args.outdir
     dt_mech = args.dt_mech
 
@@ -1673,9 +1717,6 @@ def main(argv: list[str] | None = None):
     period = run_settings["period_ms"]
 
     cachedir = GEODIR / "cache"
-    if comm.rank == 0:
-        cachedir.mkdir(parents=True, exist_ok=True)
-    comm.barrier()
 
     # ---------------------------------------------------------
     # 1. Generated ODE code
@@ -1688,29 +1729,21 @@ def main(argv: list[str] | None = None):
     # ---------------------------------------------------------
     # 2. Geometry and the operating point
     # ---------------------------------------------------------
-    if cached_mesh(GEODIR) is None:
-        generate_mesh(GEODIR, comm, run_settings)
-    comm.barrier()
+    operating_point = on_rank0(
+        comm,
+        lambda: prepare_caches(cachedir, args.ep_refine, run_settings),
+    )
+    EDV, circ_state = operating_point.EDV, operating_point.circ_state
+    p_ED = operating_point.p_ED
     geo, geometry = load_geometry(GEODIR, comm, run_settings)
-
-    EDV = {c: geometry.volume(c) for c in CHAMBERS}
     logger.info(
         f"Mesh end-diastolic volumes: LV {EDV['LV'] / mL:.1f} mL, RV {EDV['RV'] / mL:.1f} mL",
     )
-
-    fingerprint = operating_point_fingerprint(EDV, run_settings, mesh_digest(geometry.mesh))
-    if comm.rank == 0:
-        discard_stale_operating_point(cachedir, fingerprint)
-    comm.barrier()
-    circ_state, p_ED = circuit_operating_point(EDV, cachedir, comm, run_settings)
     logger.info(
         f"Circuit end-diastolic pressures: LV {p_ED['LV']:.2f} kPa, RV {p_ED['RV']:.2f} kPa",
     )
 
-    u_pre = prestress(geometry, geo, p_ED, cachedir, comm, run_settings)
-    if comm.rank == 0:
-        write_operating_point(cachedir, fingerprint)
-    comm.barrier()
+    u_pre = read_prestress(geometry.mesh, cachedir, run_settings)
     # The P1 vector space's dof coordinates before and after the unloading, for the
     # re-inflation error (unloading.json).
     V_x = _vector_space(geometry.mesh, "P_1")
@@ -1739,13 +1772,16 @@ def main(argv: list[str] | None = None):
     cell_values = {**land_parameters(args.tref), **ep_settings["ode_parameters"]}
     steady_settings = ep_settings["steady_state"]
     start = time.perf_counter()
-    steady = cells.steady_states(
-        full_model,
-        cell_values,
-        cachedir / "steady_states",
-        period_ms=steady_settings["bcl_ms"],
-        dt_ms=steady_settings["dt_ms"],
-        beats=steady_settings["beats"],
+    steady = on_rank0(
+        comm,
+        lambda: cells.steady_states(
+            full_model,
+            cell_values,
+            cachedir / "steady_states",
+            period_ms=steady_settings["bcl_ms"],
+            dt_ms=steady_settings["dt_ms"],
+            beats=steady_settings["beats"],
+        ),
     )
     logger.info(
         f"Steady states of {sorted(cells.CELLTYPES)} in {time.perf_counter() - start:.1f} s",
@@ -1754,16 +1790,19 @@ def main(argv: list[str] | None = None):
     calibration_settings = ep_settings["calibration"]
     targets = calibration_settings["targets_mm_per_ms"]
     start = time.perf_counter()
-    calibration = cells.calibrate(
-        full_model,
-        cell_values,
-        steady[cells.CELLTYPES["endo"]],
-        h_mm=ep.metadata["h_mm"],
-        dt_ms=run_settings["dt_ep"],
-        targets_mm_per_ms=(targets["longitudinal"], targets["transverse"], targets["normal"]),
-        rtol=calibration_settings["rtol"],
-        start=calibration_settings["start"],
-        path=ep_mesh_folder(args.ep_refine) / CALIBRATION_FILE,
+    calibration = on_rank0(
+        comm,
+        lambda: cells.calibrate(
+            full_model,
+            cell_values,
+            steady[cells.CELLTYPES["endo"]],
+            h_mm=ep.metadata["h_mm"],
+            dt_ms=run_settings["dt_ep"],
+            targets_mm_per_ms=(targets["longitudinal"], targets["transverse"], targets["normal"]),
+            rtol=calibration_settings["rtol"],
+            start=calibration_settings["start"],
+            path=ep_mesh_folder(args.ep_refine) / CALIBRATION_FILE,
+        ),
     )
     logger.info(
         f"Conductivities {calibration['conductivities']} (S/m, chi 1/m) give "
@@ -1796,10 +1835,10 @@ def main(argv: list[str] | None = None):
             "p_ED_mmHg": {c: p_ED[c] * 1e3 / mmHg for c in CHAMBERS},
             "inflated_volumes_mL": V0,
             "inflated_pressures_mmHg": {c: p / mmHg for c, p in zip(CHAMBERS, p_inflated)},
-            "reinflation_error_mm": reinflation_error_mm(
-                x_ed,
-                x_unloaded,
-                u_inflated.x.array.reshape(-1, 3),
+            # Each rank's largest over its own points, then the largest of all.
+            "reinflation_error_mm": comm.allreduce(
+                reinflation_error_mm(x_ed, x_unloaded, u_inflated.x.array.reshape(-1, 3)),
+                op=MPI.MAX,
             ),
         }
         if comm.rank == 0:
@@ -2084,7 +2123,7 @@ def main(argv: list[str] | None = None):
         log,
         results,
         restart=args.restart,
-        result_names=[*EP_RESULTS, *MECHANICS_RESULTS, *crossing_fields],
+        result_functions={**ep_fields, **mechanics_fields, **crossing_fields},
         write_initial=write_initial,
     )
     rows.extend(resumed)
@@ -2186,4 +2225,4 @@ def main(argv: list[str] | None = None):
 
 
 if __name__ == "__main__":
-    main()
+    run_collectively(main)

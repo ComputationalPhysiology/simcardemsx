@@ -16,6 +16,9 @@ from simcardemsx import ode_model
 from simcardemsx.ode_model import generate_ode_code, load_ode_modules
 from simcardemsx.utils import load_module_from_path
 
+#: Its tests edit or watch what is rank 0's under MPI; test_mpi.py has the parallel checks.
+pytestmark = pytest.mark.serial
+
 
 def test_code_generator_smoke_test(tmp_path):
     """

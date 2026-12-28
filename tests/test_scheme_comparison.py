@@ -18,6 +18,9 @@ from simcardemsx.backends import GeneratedActivation
 ROOT = Path(__file__).parent.parent
 EXAMPLES = ROOT / "examples"
 
+#: Its tests edit or watch what is rank 0's under MPI; test_mpi.py has the parallel checks.
+pytestmark = pytest.mark.serial
+
 
 @pytest.fixture(scope="module")
 def modules():

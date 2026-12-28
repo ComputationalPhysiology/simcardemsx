@@ -1,3 +1,4 @@
+import gc
 import json
 import types
 from collections.abc import Callable, Mapping, Sequence
@@ -185,6 +186,50 @@ def _crossbridge_factory(model: str, mech: ModuleType, *, stabilized: bool = Tru
         return backend
 
     return factory
+
+
+#: What "equal" means under MPI (:func:`_assert_same_values`).
+MPI_RTOL = 1e-10
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_cyclic_gc_under_mpi():
+    """Under MPI, collect cyclic garbage only between tests (:func:`pytest_runtest_setup`).
+
+    Destroying a PETSc object is collective. One in a reference cycle, such as the
+    traceback of a failed test, is freed by the cyclic collector, which runs at another
+    allocation on each rank, and the ranks then wait for each other forever.
+    """
+    if MPI.COMM_WORLD.size > 1:
+        gc.disable()
+    yield
+    gc.enable()
+
+
+def pytest_runtest_setup(item):
+    if MPI.COMM_WORLD.size > 1:
+        gc.collect()
+        if item.get_closest_marker("serial"):
+            pytest.skip("serial only")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _shared_temporary_folders(tmp_path_factory):
+    """Under MPI, every rank gets the temporary folders rank 0 makes, ``tmp_path``
+    included, as the ranks of a run share their output folder."""
+    comm = MPI.COMM_WORLD
+    if comm.size == 1:
+        yield
+        return
+    own = tmp_path_factory.mktemp
+
+    def mktemp(basename: str, numbered: bool = True) -> Path:
+        path = str(own(basename, numbered)) if comm.rank == 0 else None
+        return Path(comm.bcast(path, root=0))
+
+    tmp_path_factory.mktemp = mktemp
+    yield
+    del tmp_path_factory.mktemp
 
 
 @pytest.fixture(scope="session")
@@ -1072,12 +1117,48 @@ def _coupled_state(
     return arrays, metadata
 
 
+def _assert_same_values(a: np.ndarray, b: np.ndarray, what: str = "") -> None:
+    """``a`` and ``b`` are equal: bit for bit in serial, to :data:`MPI_RTOL` of the
+    largest value on any rank under MPI, where even the same solve repeated in one
+    process differs at round-off (and a restore refreshes ghosts, which may have been one
+    bit off their owner). Collective."""
+    comm = MPI.COMM_WORLD
+    if comm.size == 1:
+        assert np.array_equal(a, b), what
+        return
+    same_shape = a.shape == b.shape
+    error = float(np.max(np.abs(a - b), initial=0.0)) if same_shape else np.inf
+    scale = float(np.max(np.abs(b), initial=0.0)) if same_shape else 0.0
+    error, scale = comm.allreduce(error, MPI.MAX), comm.allreduce(scale, MPI.MAX)
+    assert error <= MPI_RTOL * scale, f"{what}: {error:.2e} of {scale:.2e}"
+
+
+def _assert_close_metadata(a: Any, b: Any, where: str = "metadata") -> None:
+    """Equal but for floats, which may differ at round-off (:data:`MPI_RTOL`, and 1e-18
+    absolute, for the cycle's volume increments in m³ that are 0 but for round-off)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        assert sorted(a) == sorted(b), where
+        for key in a:
+            _assert_close_metadata(a[key], b[key], f"{where}/{key}")
+    elif isinstance(a, list) and isinstance(b, list):
+        assert len(a) == len(b), where
+        for i, (x, y) in enumerate(zip(a, b)):
+            _assert_close_metadata(x, y, f"{where}/{i}")
+    elif isinstance(a, float) and isinstance(b, float):
+        assert a == pytest.approx(b, rel=MPI_RTOL, abs=1e-18), where
+    else:
+        assert a == b, where
+
+
 def _assert_same_state(a: _CoupledState, b: _CoupledState) -> None:
-    """Two states from :func:`_coupled_state` are equal: the same keys, each array bit
-    for bit, and the same metadata."""
+    """Two states from :func:`_coupled_state` are equal: the same keys, each array by
+    :func:`_assert_same_values`, and the same metadata."""
     arrays_a, metadata_a = a
     arrays_b, metadata_b = b
     assert sorted(arrays_a) == sorted(arrays_b)
     for key, value in arrays_a.items():
-        assert np.array_equal(value, arrays_b[key]), key
-    assert metadata_a == metadata_b
+        _assert_same_values(value, arrays_b[key], key)
+    if MPI.COMM_WORLD.size == 1:
+        assert metadata_a == metadata_b
+    else:
+        _assert_close_metadata(metadata_a, metadata_b)

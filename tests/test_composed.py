@@ -11,6 +11,9 @@ import pytest
 from simcardemsx.ode_model import load_ode_modules
 from simcardemsx.transfer_plan import resolve
 
+#: Run by one process: it starts processes, writes files or reads caches of its own.
+pytestmark = pytest.mark.serial
+
 EXAMPLES = Path(__file__).parent.parent / "examples"
 sys.path.insert(0, str(EXAMPLES))
 try:

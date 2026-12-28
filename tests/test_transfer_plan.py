@@ -99,7 +99,8 @@ def test_lmbda_going_back_needs_per_point_parameters(split_modules):
 def test_values_going_back_need_a_missing_variable_row_per_name(split_modules):
     ep, mech = split_modules["caisplit"]
     mesh = _unit_cube(2)
-    num_points = dolfinx.fem.functionspace(mesh, ("P", 1)).dofmap.index_map.size_local
+    index_map = dolfinx.fem.functionspace(mesh, ("P", 1)).dofmap.index_map
+    num_points = index_map.size_local + index_map.num_ghosts
     ode = _ode_with(ep, mesh, ep.init_parameter_values(), np.zeros(num_points))
     with pytest.raises(ValueError, match=rf"\(1, {num_points}\)"):
         TransferPlan(resolve(ep, mech), ep, ode, _backend(mech, _unit_cube(1)))

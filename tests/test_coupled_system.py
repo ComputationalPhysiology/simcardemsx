@@ -11,6 +11,7 @@ from mpi4py import MPI
 import dolfinx
 import numpy as np
 import pytest
+from conftest import _assert_same_values
 
 from simcardemsx.backends import GeneratedActivation
 from simcardemsx.conductivity import ReferenceConductivity
@@ -389,7 +390,7 @@ def test_a_reference_conductivity_ignores_the_deformation(
 
     modules = split_modules["caisplit"]
     undeformed, _ = make_ep_solver(modules.ep, _unit_cube(3), conductivity="reference")
-    np.testing.assert_array_equal(_diffuse_one_step(undeformed), ignored)
+    _assert_same_values(_diffuse_one_step(undeformed), ignored)
     pulled_back, _, _, _ = _controller(
         split_modules,
         make_ep_solver,

@@ -29,9 +29,9 @@ def _hand_lumped(mesh: dolfinx.mesh.Mesh, V_p1, V_dg0, dg0_array: np.ndarray) ->
     x = mesh.geometry.x
     geom_dofmap = mesh.geometry.dofmaps[0]
 
-    num_p1_dofs = V_p1.dofmap.index_map.size_local + V_p1.dofmap.index_map.num_ghosts
-    acc_num = np.zeros(num_p1_dofs)
-    acc_den = np.zeros(num_p1_dofs)
+    # Vectors, so that a vertex shared between ranks gets every rank's cells.
+    num, den = dolfinx.fem.Function(V_p1).x, dolfinx.fem.Function(V_p1).x
+    acc_num, acc_den = num.array, den.array
     for c in range(num_cells):
         vol = _tet_volume(x[geom_dofmap[c]])
         dg0_dof = V_dg0.dofmap.cell_dofs(c)[0]
@@ -39,6 +39,9 @@ def _hand_lumped(mesh: dolfinx.mesh.Mesh, V_p1, V_dg0, dg0_array: np.ndarray) ->
         for p1_dof in V_p1.dofmap.cell_dofs(c):
             acc_num[p1_dof] += f_val * vol
             acc_den[p1_dof] += vol
+    for total in (num, den):
+        total.scatter_reverse(dolfinx.la.InsertMode.add)
+        total.scatter_forward()
     return acc_num / acc_den
 
 
@@ -57,6 +60,7 @@ def test_lumped_average_is_bounded_and_exact():
     for c in range(num_cells):
         dof = V_dg0.dofmap.cell_dofs(c)[0]
         dg0.x.array[dof] = 1.0 if mid[c, 0] < 0.5 else 0.9
+    dg0.x.scatter_forward()
 
     make_averager(dg0, p1)()
 
@@ -79,7 +83,7 @@ def test_cell_average_of_quadrature_data_is_exact_for_linear_fields():
 
     tdim = mesh.topology.dim
     num_cells = mesh.topology.index_map(tdim).size_local
-    mid = mesh.geometry.x[mesh.geometry.dofmaps[0]].mean(axis=1)
+    mid = mesh.geometry.x[mesh.geometry.dofmaps[0][:num_cells]].mean(axis=1)
 
     dg0_by_cell = np.array([dg0.x.array[V_dg0.dofmap.cell_dofs(c)[0]] for c in range(num_cells)])
     np.testing.assert_allclose(dg0_by_cell, mid[:, 0] + 2.0 * mid[:, 1], rtol=1e-12)

@@ -168,7 +168,10 @@ addopts = [
 testpaths = [
     "tests"
 ]
-markers = ["slow: takes more than a few seconds"]
+markers = [
+    "slow: takes more than a few seconds",
+    "serial: edits files, or watches calls, that are rank 0's under MPI (skipped there)",
+]
 
 [tool.coverage.run]
 # Before Python 3.14 coverage defaults to the C tracer (sys.settrace), which slows every Python

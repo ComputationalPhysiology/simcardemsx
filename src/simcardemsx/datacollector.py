@@ -174,7 +174,8 @@ class Timers:
 class DataCollector:
     """Deprecated (a ``DeprecationWarning`` at construction): the demos write
     ``results.h5`` and ``log.csv`` (:mod:`simcardemsx.results`) during the run, and
-    their ``post.py`` makes these plots from them."""
+    their ``post.py`` makes these plots from them. Serial only: every rank would write
+    the same files."""
 
     problem: pulse.StaticProblem
     ep_ode_space: dolfinx.fem.FunctionSpace

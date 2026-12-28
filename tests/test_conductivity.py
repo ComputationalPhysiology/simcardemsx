@@ -8,6 +8,7 @@ import dolfinx
 import numpy as np
 import pytest
 import ufl
+from conftest import _assert_same_values
 
 from simcardemsx.checkpoint import Checkpointable
 from simcardemsx.conductivity import PulledBackConductivity, ReferenceConductivity
@@ -70,17 +71,10 @@ def test_tensor_under_a_uniform_deformation():
     pc = PulledBackConductivity(mesh, M)
     pc.bind(_u(mesh), _pde(mesh, pc))
     pc.update()
-    tdim = mesh.topology.dim
-    ncells = mesh.topology.index_map(tdim).size_local
-    # DG0 interpolation points are the cell midpoints, where the Expression is evaluated.
-    T = dolfinx.fem.functionspace(mesh, ("DG", 0, (3, 3)))
-    expr = dolfinx.fem.Expression(pc.M, T.element.interpolation_points)
-    out = dolfinx.fem.Function(T)
-    out.interpolate(expr)
     f = f0.value
     M0 = 0.1 * np.eye(3) + (0.3 - 0.1) * np.outer(f, f)
     expected = np.linalg.det(F_AFFINE) * np.linalg.inv(F_AFFINE) @ M0 @ np.linalg.inv(F_AFFINE).T
-    got = out.x.array.reshape(ncells, 3, 3)
+    got = _cell_tensors(mesh, pc.M)
     np.testing.assert_allclose(got, np.broadcast_to(expected, got.shape), rtol=1e-12, atol=1e-15)
 
 
@@ -187,7 +181,7 @@ def test_the_matrix_follows_the_displacement(solver):
         return A.v.x.array.copy(), B.v.x.array.copy()
 
     a, b = run(True)
-    assert np.array_equal(a, b)
+    _assert_same_values(a, b)
     a0, b0 = run(False)
     assert np.abs(a0 - b0).max() > 1e-12
 
@@ -247,7 +241,7 @@ def test_restart_contract():
     _set_displacement(pcB, u)
     B = _pde(mesh, pcB)
     B.step((0.0, dt))
-    assert np.array_equal(A.v.x.array, B.v.x.array)
+    _assert_same_values(A.v.x.array, B.v.x.array)
 
     with pytest.raises(ValueError):
         pc.load_restart([], {"kind": "reference"})
@@ -279,7 +273,7 @@ def test_reference_update_leaves_the_matrix_alone(monkeypatch):
 
     B = _pde(mesh, ReferenceConductivity(mesh, M))
     B.step((0.0, dt))
-    assert np.array_equal(A.v.x.array, B.v.x.array)
+    _assert_same_values(A.v.x.array, B.v.x.array)
 
 
 def test_reference_update_before_bind_raises():

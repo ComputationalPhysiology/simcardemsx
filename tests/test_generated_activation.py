@@ -357,7 +357,8 @@ def test_stabilized_is_segregated_plus_the_stiffness_term(split_modules):
     weights = dolfinx.fem.assemble_vector(
         dolfinx.fem.form(ufl.TestFunction(stab.space) * dx),
     ).array
-    assert weights.sum() == pytest.approx(1.0, rel=1e-12)  # |Ω| of the unit cube
+    total = mesh.comm.allreduce(weights[: stab.space.dofmap.index_map.size_local].sum())
+    assert total == pytest.approx(1.0, rel=1e-12)  # |Ω| of the unit cube
     expected = float(np.sum(weights * 1000.0 * Ka * (0.90 - 0.95) / 0.90))
     np.testing.assert_allclose(stab_short - seg_short, expected, rtol=1e-12)
 
@@ -651,7 +652,7 @@ def _two_tet_mesh() -> dolfinx.mesh.Mesh:
     )
     cells = np.array([[0, 1, 2, 3], [1, 2, 3, 4]], dtype=np.int64)
     element = basix.ufl.element("Lagrange", "tetrahedron", 1, shape=(3,))
-    return dolfinx.mesh.create_mesh(MPI.COMM_WORLD, cells, ufl.Mesh(element), x)
+    return dolfinx.mesh.create_mesh(MPI.COMM_SELF, cells, ufl.Mesh(element), x)
 
 
 def _exclusive_vertex(mesh: dolfinx.mesh.Mesh, cell: int) -> np.ndarray:

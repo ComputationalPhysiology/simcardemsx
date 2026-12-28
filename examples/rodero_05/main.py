@@ -172,9 +172,10 @@ checkpoint replaces. The lagged LU is not part of a checkpoint: a restarted run
 factorizes afresh at its first solve, so it differs from the uninterrupted run within
 the solver tolerances, not bit for bit.
 
-Serial only. The 800 ms run takes 1.5 to 2 h on one core (the showcase run 4949 s: the
-settling 674 s, mechanics 4400 s); ``--t-end 20`` is the smoke test (physcardems'
-``em_tref7_short.toml``).
+It runs under MPI too (``mpirun -n <n> python3 main.py``), writing the same files, which
+``post.py`` reads in serial. The 800 ms run takes 1.5 to 2 h on one core (the showcase
+run 4949 s: the settling 674 s, mechanics 4400 s); ``--t-end 20`` is the smoke test
+(physcardems' ``em_tref7_short.toml``).
 """
 
 import argparse
@@ -207,6 +208,7 @@ from simcardemsx.mechanics import Cycle
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.provenance import provenance
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
+from simcardemsx.utils import run_collectively
 
 HERE = Path(__file__).resolve().parent
 # case.py and post.py sit next to this script, and demo_io beside its directory, not in
@@ -330,7 +332,6 @@ C_M_UF_PER_CM2 = 1.0
 WRITE_EVERY = 25
 
 EP_RESULTS = ("v", "cai")
-MECHANICS_RESULTS = ("u", *demo_io.ACTIVATION_RESULTS)
 
 
 def _cavity_fields(c: str) -> tuple[str, ...]:
@@ -1069,6 +1070,7 @@ def settle_at_rest(
     rtol: float,
     window: int,
     max_solves: int,
+    comm: MPI.Intracomm = MPI.COMM_WORLD,
 ) -> list[float]:
     """Solve at rest until the mechanics stop moving, accepting every solve.
 
@@ -1083,6 +1085,8 @@ def settle_at_rest(
     is not rest. Each solve is accepted (``backend.post_solve()``),
     so the backend's stretch is the settled one, and the next step with ``dt > 0`` sees
     no stretch rate from the settling.
+
+    ``u``'s changes are measured over every rank of ``comm``, so all stop together.
 
     Returns each solve's relative change ``max|u_k - u_(k-1)| / max|u_k|`` (0 when ``u``
     stayed 0, infinite when it returned to 0).
@@ -1108,7 +1112,10 @@ def settle_at_rest(
             raise RuntimeError(f"Settling: solve {solve} at rest did not converge")
         backend.post_solve()
         u = problem.u.x.array
-        moved, largest = float(np.abs(u - before).max()), float(np.abs(u).max())
+        moved, largest = (
+            comm.allreduce(float(np.abs(values).max(initial=0.0)), op=MPI.MAX)
+            for values in (u - before, u)
+        )
         changes.append(moved / largest if largest > 0.0 else (0.0 if moved == 0.0 else np.inf))
         logger.info(f"Settling: solve {solve}, max|du| / max|u| = {changes[-1]:.3e}")
         if len(changes) >= window and max(changes[-window:]) <= rtol:
@@ -1174,13 +1181,11 @@ def main(argv: list[str] | None = None) -> None:
     start_total = time.perf_counter()
     args = parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO)
+    comm = MPI.COMM_WORLD
+    logging.basicConfig(level=logging.INFO if comm.rank == 0 else logging.WARNING)
     for lib in ("numba", "matplotlib", "scifem"):
         logging.getLogger(lib).setLevel(logging.WARNING)
 
-    comm = MPI.COMM_WORLD
-    if comm.size > 1:
-        raise SystemExit("rodero_05 runs in serial only, as physcardems' run does")
     outdir: Path = args.output_dir
 
     # Everything that can refuse the run does so here: before any file is touched, and
@@ -1225,7 +1230,7 @@ def main(argv: list[str] | None = None) -> None:
     mesh = geometry.mesh
     volumes = {c: geometry.volume(c) * 1e6 for c in CHAMBERS}
     logger.info(
-        f"{mesh.topology.index_map(3).size_local} cells; reference cavity volumes "
+        f"{mesh.topology.index_map(3).size_global} cells; reference cavity volumes "
         f"LV {volumes['LV']:.1f} mL, RV {volumes['RV']:.1f} mL",
     )
 
@@ -1305,6 +1310,13 @@ def main(argv: list[str] | None = None) -> None:
     #: log.csv's rows, from t = 0: the summary and the plot are drawn from them.
     rows: list[dict[str, float]] = []
 
+    # Over every rank's points; a rank may hold none (no myocardium).
+    def smallest(values: np.ndarray) -> float:
+        return comm.allreduce(float(values.min(initial=np.inf)), op=MPI.MIN)
+
+    def largest(values: np.ndarray) -> float:
+        return comm.allreduce(float(values.max(initial=-np.inf)), op=MPI.MAX)
+
     def record(t: float, during: dict[str, Phase], first_attempt: int, wall: float) -> None:
         """Append ``log.csv``'s row for the step ending at ``t``, solved under the
         phases ``during``, whose solves are those from ``first_attempt`` on."""
@@ -1317,10 +1329,10 @@ def main(argv: list[str] | None = None) -> None:
         first, last = step_attempts[0], step_attempts[-1]
         row: dict[str, float] = {
             "t_ms": t,
-            "Ta_max_kPa": float(Ta.max()),
-            "Ta_min_kPa": float(Ta.min()),
-            "lmbda_min": float(lmbda.min()),
-            "lmbda_max": float(lmbda.max()),
+            "Ta_max_kPa": largest(Ta),
+            "Ta_min_kPa": smallest(Ta),
+            "lmbda_min": smallest(lmbda),
+            "lmbda_max": largest(lmbda),
         }
         for c in CHAMBERS:
             r = cycle.records[c]
@@ -1333,16 +1345,16 @@ def main(argv: list[str] | None = None) -> None:
                 f"Q_{c}_mL_s": r.Q * 1e6,
             }
         row |= {
-            "detF_min": float(J.min()),
-            "n_detF_nonpositive": int(np.count_nonzero(J <= 0.0)),
+            "detF_min": smallest(J),
+            "n_detF_nonpositive": comm.allreduce(int(np.count_nonzero(J <= 0.0)), op=MPI.SUM),
             "newton_iterations": last["iterations"],
             "snes_reason": last["reason"],
             "linear_iterations": last["linear_iterations"],
             "solve_attempts": len(step_attempts),
             "first_iterations": first["iterations"],
             "first_reason": first["reason"],
-            "v_min_mV": float(v.min()),
-            "v_max_mV": float(v.max()),
+            "v_min_mV": smallest(v),
+            "v_max_mV": largest(v),
             "wall_s": wall,
         }
         log.append(row)
@@ -1410,11 +1422,11 @@ def main(argv: list[str] | None = None) -> None:
             log,
             results,
             restart=args.restart,
-            result_names=[
-                *EP_RESULTS,
-                *MECHANICS_RESULTS,
-                *([] if t_a is None else ["activation_time"]),
-            ],
+            result_functions={
+                **ep_fields,
+                **mechanics_fields,
+                **({} if t_a is None else {"activation_time": t_a}),
+            },
             write_initial=write_initial,
         ),
     )
@@ -1569,4 +1581,4 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_collectively(main)

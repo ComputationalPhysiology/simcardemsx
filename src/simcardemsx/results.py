@@ -15,7 +15,7 @@ import csv
 import fnmatch
 import os
 import shutil
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +31,15 @@ try:
 except ModuleNotFoundError:  # Python 3.10: read with toml, which wrote the file
     tomllib = None  # type: ignore[assignment]
 
-from .checkpoint import IO_BACKEND, RESTART, RESTART_META, check_restart, stored_times, write_json
+from .checkpoint import (
+    IO_BACKEND,
+    RESTART,
+    RESTART_META,
+    adopt_layout,
+    check_restart,
+    stored_times,
+    write_json,
+)
 
 __all__ = [
     "ARTIFACTS",
@@ -235,11 +243,16 @@ class ResultsWriter:
             )
             self._last[name] = float(t_ms)
 
-    def resume(self, names: Iterable[str]) -> None:
-        """Take each name's last saved time from ``results.h5`` (none if it has none)."""
+    def resume(self, functions: Mapping[str, dolfinx.fem.Function]) -> None:
+        """Continue ``results.h5``, if there is one: take the last saved time of each name
+        of ``functions`` from it (none if it has none), and rewrite the file first if it
+        was written with another number of processes
+        (:func:`~simcardemsx.checkpoint.adopt_layout`), for which ``functions`` must hold
+        every Function in it."""
         if not (self.folder / RESULTS).exists():
             return
-        for name in names:
+        adopt_layout(self.folder / RESULTS, functions, self.comm)
+        for name in functions:
             # A name never written to an existing file has no times; any real read
             # failure propagates.
             times = read_result_times(self.folder, name, self.comm)
@@ -276,14 +289,32 @@ class CsvLog:
                 csv.writer(f).writerow([repr(float(row[k])) for k in self.fields])
 
     def read(self) -> list[dict[str, float]]:
-        """The rows as floats."""
+        """The rows as floats. Not collective: another rank than 0 may read the file before
+        rank 0's last :meth:`append` is in it."""
         with open(self.path, newline="") as f:
             reader = csv.DictReader(f)
             return [{k: float(v) for k, v in r.items()} for r in reader]
 
     def resume(self, t_max_ms: float) -> list[dict[str, float]]:
         """Keep the rows with ``t_ms <= t_max_ms + 1e-9 * max(1, t)``, atomically, and
-        return them. Raises ``ValueError`` if the file's header is not ``fields``."""
+        return them. Raises ``ValueError`` if the file's header is not ``fields``.
+
+        Collective: rank 0, which writes the file, also reads it, and every rank gets its
+        rows or its error."""
+        kept: list[list[str]] = []
+        failure: Exception | None = None
+        if self.comm.rank == 0:
+            try:
+                kept = self._truncate(t_max_ms)
+            except (OSError, ValueError) as error:
+                failure = error.with_traceback(None)
+        kept, failure = self.comm.bcast((kept, failure), root=0)
+        if failure is not None:
+            raise failure
+        return [dict(zip(self.fields, map(float, r), strict=True)) for r in kept]
+
+    def _truncate(self, t_max_ms: float) -> list[list[str]]:
+        """:meth:`resume` on rank 0: the rows kept, as written."""
         with open(self.path, newline="") as f:
             rows = list(csv.reader(f))
         if not rows or rows[0] != self.fields:
@@ -297,13 +328,11 @@ class CsvLog:
             t = float(r[0])
             if t <= t_max_ms + 1e-9 * max(1.0, t):
                 kept.append(r)
-        if self.comm.rank == 0:
-            tmp = self.path.with_name(f"{self.path.name}.tmp{os.getpid()}")
-            with open(tmp, "w", newline="") as f:
-                csv.writer(f).writerows([rows[0], *kept])
-            os.replace(tmp, self.path)
-        self.comm.barrier()
-        return [dict(zip(self.fields, map(float, r), strict=True)) for r in kept]
+        tmp = self.path.with_name(f"{self.path.name}.tmp{os.getpid()}")
+        with open(tmp, "w", newline="") as f:
+            csv.writer(f).writerows([rows[0], *kept])
+        os.replace(tmp, self.path)
+        return kept
 
 
 def _plain(value: Any) -> Any:

@@ -40,7 +40,7 @@ import functools
 import json
 import logging
 import warnings
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
@@ -126,7 +126,7 @@ def start_or_resume(
     results: ResultsWriter,
     *,
     restart: bool,
-    result_names: Iterable[str],
+    result_functions: Mapping[str, dolfinx.fem.Function],
     write_initial: Callable[[], None],
 ) -> list[dict[str, float]]:
     """Start the run's output, or restore the run and resume its output.
@@ -135,7 +135,7 @@ def start_or_resume(
     the rows at t = 0 (``results.h5`` and ``log.csv``); it returns ``[]``. A restart
     restores the checkpoint (``checkpointer.restore()``), keeps the rows of ``log`` up
     to its time (:meth:`~simcardemsx.results.CsvLog.resume`), takes each of
-    ``result_names``' last saved time from ``results.h5``
+    ``result_functions``' last saved time from ``results.h5``
     (:meth:`~simcardemsx.results.ResultsWriter.resume`), and returns the rows kept, the
     first of them the run's row at t = 0.
 
@@ -145,7 +145,7 @@ def start_or_resume(
     if restart:
         t = checkpointer.restore()
         kept = log.resume(t)
-        results.resume(result_names)
+        results.resume(result_functions)
         logger.info(f"Restarted from the checkpoint at t = {t} ms")
         return kept
     log.start()

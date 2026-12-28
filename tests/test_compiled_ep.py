@@ -17,6 +17,9 @@ from simcardemsx.ode_model import EP_SCHEME, compile_ep_scheme
 ODEFILE = Path(__file__).parent.parent / "examples" / "odefiles" / "ToRORd_dynCl_endo_zetasplit.ode"
 DT = 0.05
 
+#: Its tests edit or watch what is rank 0's under MPI; test_mpi.py has the parallel checks.
+pytestmark = pytest.mark.serial
+
 
 @pytest.fixture(scope="module")
 def zeta_ep(split_modules):
