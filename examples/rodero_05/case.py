@@ -28,7 +28,7 @@ kPa), and physcardems' em_tref7 run, at ``Tref`` x 7, uses it too. :func:`load_c
 checks the parameters that do reach the EP states against the JSONs' own record instead
 of recomputing the hash.
 
-Serial only, as physcardems' run is: the centroid is the mean of this process's nodes.
+Collective on ``comm``: each rank holds its part of the case.
 """
 
 from __future__ import annotations
@@ -365,6 +365,8 @@ def _cell_fields(
     is_myocardium = np.isin(geo.cfun.values, MYOCARDIUM_TAGS)
     mask.x.array[dofs] = is_myocardium.astype(float)
     stiffness_scale.x.array[dofs] = np.where(is_myocardium, 1.0, VALVE_STIFFNESS_SCALE)
+    mask.x.scatter_forward()
+    stiffness_scale.x.scatter_forward()
     return mask, stiffness_scale
 
 
@@ -373,6 +375,7 @@ def _node_field(mesh: dolfinx.mesh.Mesh, path: Path, name: str) -> np.ndarray:
     function = dolfinx.fem.Function(dolfinx.fem.functionspace(mesh, ("Lagrange", 1)), name=name)
     # physcardems wrote the case with io4dolfinx's adios2 backend, its default before 2.0
     io4dolfinx.read_function(filename=path, u=function, name=name, backend="adios2")
+    function.x.scatter_forward()
     return function.x.array.copy()
 
 
@@ -453,7 +456,9 @@ def load_case(
     # The reference scaling (run script, lines 182-184), before the HeartGeometry: its
     # measures do not depend on the coordinates, but nothing may see the imaged ones.
     x = geo.mesh.geometry.x
-    centroid = x.mean(axis=0)
+    # The mean over all nodes, each counted once, by the rank that owns it.
+    owned = x[: geo.mesh.geometry.index_map().size_local]
+    centroid = comm.allreduce(owned.sum(axis=0), op=MPI.SUM) / comm.allreduce(len(owned))
     x[:] = centroid + REFERENCE_SCALE * (x - centroid)
     geometry = pulse.HeartGeometry.from_cardiac_geometries(
         geo,

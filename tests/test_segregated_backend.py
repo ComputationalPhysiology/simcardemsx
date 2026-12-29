@@ -264,7 +264,7 @@ def test_stabilization_is_in_the_tangent(mesh, f0):
     # comparison below says nothing about Ka.
     u = dolfinx.fem.Function(V)
     u.x.array[:] = 0.03 * rng.standard_normal(u.x.array.size)
-    direction = rng.standard_normal(V.dofmap.index_map.size_local * V.dofmap.index_map_bs)
+    u.x.scatter_forward()
 
     def tangent(stabilized):
         backend = _drive(CrossbridgeSegregated(f0=f0, mesh=mesh, stabilized=stabilized))
@@ -277,7 +277,8 @@ def test_stabilization_is_in_the_tangent(mesh, f0):
         J = ufl.derivative(R, u, ufl.TrialFunction(V))
         mat = dolfinx.fem.assemble_matrix(dolfinx.fem.form(J))
         mat.scatter_reverse()
-        return mat.to_dense() @ direction
+        owned = V.dofmap.index_map.size_local * V.dofmap.index_map_bs
+        return mat.to_dense()[:owned]
 
     with_Ka = tangent(True)
     without_Ka = tangent(False)

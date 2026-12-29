@@ -31,6 +31,9 @@ import pytest
 from simcardemsx.checkpoint import IO_BACKEND, physics_hash
 from simcardemsx.results import RESULTS, read_resolved_settings, read_results
 
+#: Run by one process: it starts processes, writes files or reads caches of its own.
+pytestmark = pytest.mark.serial
+
 EXAMPLES = Path(__file__).parent.parent / "examples"
 EXAMPLE_DIR = EXAMPLES / "slab"
 CAISPLIT = "../odefiles/ToRORd_dynCl_endo_caisplit.ode"
@@ -67,11 +70,13 @@ def _run_example(
     *args: str,
     output_dir: Path,
     seed: str | None = None,
+    ranks: str | None = None,
 ) -> subprocess.CompletedProcess:
     """``main.py`` with ``args``, in the inherited environment, or with ``seed`` as its
-    ``PYTHONHASHSEED``."""
+    ``PYTHONHASHSEED``, and under ``mpirun -n ranks`` if ``ranks`` is given."""
+    launcher = [] if ranks is None else ["mpirun", "-n", ranks]
     return subprocess.run(
-        [sys.executable, "main.py", *args, "--output-dir", str(output_dir)],
+        [*launcher, sys.executable, "main.py", *args, "--output-dir", str(output_dir)],
         cwd=EXAMPLE_DIR,
         capture_output=True,
         text=True,
@@ -472,6 +477,43 @@ def test_slab_post_media(crossbridge_run, tmp_path):
     for name in POST_FILES:
         assert (output_dir / "post" / name).exists(), name
     assert {path.name: path.read_bytes() for path in (EXAMPLE_DIR / "media").iterdir()} == committed
+
+
+def _relative_difference(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.abs(a - b).max() / max(np.abs(b).max(), 1e-300))
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(shutil.which("mpirun") is None, reason="needs mpirun")
+def test_slab_in_parallel_matches_the_serial_run(tmp_path):
+    """2 ms on two ranks followed by ``--restart`` on three to 4 ms give one process's
+    ``results.h5``, ``log.csv`` and ``steps.csv`` to round-off of the parallel solves, so
+    neither the output nor a checkpoint depends on the number of ranks."""
+    args = [*CROSSBRIDGE, "--t-end"]
+    serial, parallel = tmp_path / "serial", tmp_path / "parallel"
+    result = _run_example(*args, "4", output_dir=serial)
+    assert result.returncode == 0, result.stderr[-3000:]
+    for ranks, more in (("2", ["2"]), ("3", ["4", "--restart"])):
+        result = _run_example(*args, *more, output_dir=parallel, ranks=ranks)
+        assert result.returncode == 0, result.stderr[-3000:]
+
+    run = json.loads((parallel / "run.json").read_text())
+    assert run["reached_t_end"] is True
+    assert [process["n_ranks"] for process in run["history"]] == [2, 3]
+
+    a, b = _results(parallel), _results(serial)
+    assert sorted(a) == sorted(b) == sorted(RESULT_NAMES)
+    for name in RESULT_NAMES:
+        assert list(a[name]) == list(b[name]), name
+        for t in a[name]:
+            assert _relative_difference(a[name][t], b[name][t]) < 1e-6, (name, t)
+    for name in ("log.csv", "steps.csv"):
+        rows = [
+            np.genfromtxt(folder / name, delimiter=",", names=True) for folder in (parallel, serial)
+        ]
+        assert rows[0].dtype.names == rows[1].dtype.names
+        for column in rows[0].dtype.names:
+            assert _relative_difference(rows[0][column], rows[1][column]) < 1e-6, (name, column)
 
 
 @pytest.mark.slow

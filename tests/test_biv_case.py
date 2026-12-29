@@ -24,6 +24,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.mark.serial  # it searches the whole mesh for the nearest node
 def test_pv_point_is_in_the_run_frame():
     """``load_geometry`` gives the mesh in the run's frame and records the rotation R to it
     from the atlas's, whose STLs are in mm. R maps

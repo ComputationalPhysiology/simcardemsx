@@ -36,10 +36,12 @@ from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 from mpi4py import MPI
 
 import dolfinx
+import h5py  # type: ignore[import-untyped]
 import io4dolfinx
 import numpy as np
 
 from .provenance import provenance
+from .utils import on_rank0
 
 if TYPE_CHECKING:
     import beat
@@ -366,6 +368,71 @@ def stored_times(path: Path, name: str, comm: MPI.Comm = MPI.COMM_WORLD) -> np.n
     except KeyError:
         return np.zeros(0)
     return np.asarray(times, dtype=float)
+
+
+def _dofmaps_differ(path: Path, other: Path, names: Sequence[str]) -> bool:
+    """Whether two io4dolfinx h5py files store any of ``names`` with another dofmap."""
+    with h5py.File(path, "r") as a, h5py.File(other, "r") as b:
+        keys = [f"mesh/functions/{name}/dofmap" for name in names]
+        return any(not np.array_equal(a[key][:], b[key][:]) for key in keys)
+
+
+def adopt_layout(
+    path: Path,
+    functions: Mapping[str, dolfinx.fem.Function],
+    comm: MPI.Comm = MPI.COMM_WORLD,
+) -> bool:
+    """Make the io4dolfinx file ``path`` one this process may append ``functions`` to;
+    collective. Returns whether it had to be rewritten.
+
+    io4dolfinx writes a Function's dofmap with its first time only, and every later
+    time's values in the numbering of the process that writes them. A run continued on
+    another number of ranks numbers its dofs differently, so what it appended would be
+    read back scrambled, without an error. This compares the stored dofmaps with this
+    run's and, if any differs, reads every time of every Function and writes them again
+    in this run's numbering, into a temporary file that then replaces ``path``: a process
+    killed meanwhile leaves ``path`` as it was.
+
+    ``functions`` are the Functions by the name they are stored under; those the file
+    does not hold are ignored, and only their spaces are read. ``ValueError`` if the file
+    must be rewritten and holds a Function that is not among them.
+    """
+    path = Path(path)
+    stored = io4dolfinx.read_function_names(path, comm, backend=IO_BACKEND)
+    names = [name for name in functions if name in stored]
+    if not names:
+        return False
+
+    tmp = path.with_name(f".{path.name}.layout{comm.bcast(os.getpid(), root=0)}")
+
+    def write(name: str, f: dolfinx.fem.Function, t: float) -> None:
+        io4dolfinx.write_function_on_input_mesh(tmp, f, time=t, name=name, backend=IO_BACKEND)
+
+    try:
+        for name in names:
+            write(name, dolfinx.fem.Function(functions[name].function_space), 0.0)
+        if not on_rank0(comm, lambda: _dofmaps_differ(path, tmp, names)):
+            return False
+        unknown = sorted(set(stored) - set(names))
+        if unknown:
+            raise ValueError(
+                f"{path} was written with another number of processes, so it must be "
+                f"rewritten before this run appends to it, but it holds {unknown}, which "
+                "this run does not",
+            )
+        logger.info(f"Rewriting {path}, written with another partition, in this run's")
+        on_rank0(comm, tmp.unlink)
+        for name in names:
+            f = dolfinx.fem.Function(functions[name].function_space)
+            for t in map(float, np.unique(stored_times(path, name, comm))):
+                io4dolfinx.read_function(path, f, time=t, name=name, backend=IO_BACKEND)
+                f.x.scatter_forward()
+                write(name, f, t)
+        on_rank0(comm, lambda: os.replace(tmp, path))
+        return True
+    finally:
+        if comm.rank == 0:
+            tmp.unlink(missing_ok=True)
 
 
 def physics_hash(physics: Mapping[str, Any]) -> str:
@@ -703,6 +770,12 @@ class Checkpointer:
                 raise restore_error from error
             raise
 
+        # This process appends its checkpoints to the file.
+        adopt_layout(
+            self.folder / RESTART,
+            {name: f for _, pairs in functions for name, f in pairs},
+            self.comm,
+        )
         self._complete = complete
         self._foreign = foreign
         self.history = [*own["history"], self.provenance]

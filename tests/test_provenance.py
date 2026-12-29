@@ -6,7 +6,12 @@ from pathlib import Path
 
 from mpi4py import MPI
 
+import pytest
+
 from simcardemsx import provenance as prov
+
+#: Run by one process: it starts processes, writes files or reads caches of its own.
+pytestmark = pytest.mark.serial
 
 
 def test_versions_names_every_package():

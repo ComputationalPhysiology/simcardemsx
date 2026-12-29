@@ -26,6 +26,9 @@ from simcardemsx.checkpoint import physics_hash
 from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.results import CsvLog
 
+#: Run by one process: it starts processes, writes files or reads caches of its own.
+pytestmark = pytest.mark.serial
+
 EXAMPLES = Path(__file__).parent.parent / "examples"
 sys.path.insert(0, str(EXAMPLES))
 try:

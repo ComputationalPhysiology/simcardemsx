@@ -12,11 +12,14 @@ jobs:
     container: ${{ matrix.container }}
     env:
       DEB_PYTHON_INSTALL_LAYOUT: deb_system
+      # Open MPI (dolfinx's image) refuses more processes than the runner has cores
+      PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
 
     strategy:
       fail-fast: false
       matrix:
         container: [
+          "ghcr.io/fenics/dolfinx/dolfinx:v0.11.0",
           "ghcr.io/fenics/dolfinx/dolfinx:stable",
           "ghcr.io/fenics/dolfinx/dolfinx:nightly"
         ]
@@ -61,3 +64,43 @@ jobs:
         with:
           name: html-report
           path: htmlcov
+
+  test-mpi:
+    name: Test on ${{ matrix.ranks }} processes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container:
+      image: ghcr.io/fenics/dolfinx/dolfinx:stable
+      # MPI's shared memory; the default 64 MB is easily filled
+      options: --shm-size=1g
+    env:
+      DEB_PYTHON_INSTALL_LAYOUT: deb_system
+      OMP_NUM_THREADS: 1
+      # Open MPI (dolfinx's image) refuses more processes than the runner has cores
+      PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
+
+    strategy:
+      fail-fast: false
+      matrix:
+        ranks: [2, 3]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build requirements
+        run: |
+          python3 -m pip install --group build
+
+      - name: Install h5py with MPI support
+        run: |
+          python3 -m pip install pkgconfig
+          HDF5_MPI=ON HDF5_PKGCONFIG_NAME="hdf5" python3 -m pip install h5py --no-build-isolation --no-binary=h5py
+
+      - name: Install package
+        run: |
+          python3 -m pip install scifem --no-build-isolation
+          python3 -m pip install .[test]
+
+      # A deadlock prints every process's stack after ten minutes
+      - name: Run tests
+        run: mpirun -n ${{ matrix.ranks }} python3 -m pytest --no-cov -o faulthandler_timeout=600

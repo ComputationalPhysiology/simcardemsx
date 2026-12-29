@@ -47,7 +47,7 @@ def test_results_writer_never_duplicates_a_timestamp(tmp_path):
         f.x.array[:] = t
         writer.write(t, {"u": f})
     again = ResultsWriter(tmp_path)
-    again.resume(["u"])
+    again.resume({"u": f})
     for t in (1.0, 2.0):
         f.x.array[:] = t
         again.write(t, {"u": f})
@@ -69,6 +69,8 @@ def test_read_results_round_trips_bit_for_bit(tmp_path):
     for t in (0.0, 0.5, 2.0):
         p1.x.array[:] = rng.random(p1.x.array.size)
         quad.x.array[:] = rng.random(quad.x.array.size)
+        p1.x.scatter_forward()
+        quad.x.scatter_forward()
         saved[t] = (p1.x.array.copy(), quad.x.array.copy())
         writer.write(t, {"p1": p1, "quad": quad})
     assert list(read_result_times(tmp_path, "p1")) == [0.0, 0.5, 2.0]
@@ -85,6 +87,7 @@ def test_csv_log_round_trips_bit_for_bit(tmp_path):
     rows = [{"t_ms": 0.1 + 0.2, "x": 1 / 3}, {"t_ms": 1.0, "x": -1e-300}]
     for r in rows:
         log.append(r)
+    COMM.barrier()
     assert log.read() == rows
 
 
@@ -101,6 +104,7 @@ def test_csv_log_resume_truncates_after_t(tmp_path):
     kept = CsvLog(tmp_path / "log.csv", ["t_ms", "x"]).resume(2.0)
     assert len(kept) == 3
     log.append({"t_ms": 3.0, "x": 0.0})
+    COMM.barrier()
     assert len(log.read()) == 4
     assert not list(tmp_path.glob("*.tmp*"))
 
@@ -132,6 +136,7 @@ def test_prepare_output_creates_an_empty_folder(tmp_path):
     assert folder.is_dir()
 
 
+@pytest.mark.serial
 def test_prepare_output_refuses_results_without_flags(tmp_path):
     (tmp_path / RESULTS).mkdir()
     with pytest.raises(ValueError, match="--overwrite.*--restart|--restart.*--overwrite"):
@@ -139,6 +144,7 @@ def test_prepare_output_refuses_results_without_flags(tmp_path):
     assert (tmp_path / RESULTS).exists()
 
 
+@pytest.mark.serial
 def test_prepare_output_refuses_a_stale_restart_bp_and_overwrite_removes_it(tmp_path):
     (tmp_path / checkpoint.RESTART).mkdir()
     assert checkpoint.RESTART in ARTIFACTS
@@ -148,6 +154,7 @@ def test_prepare_output_refuses_a_stale_restart_bp_and_overwrite_removes_it(tmp_
     assert not (tmp_path / checkpoint.RESTART).exists()
 
 
+@pytest.mark.serial
 def test_prepare_output_overwrite_keeps_other_files(tmp_path):
     (tmp_path / RESULTS).mkdir()
     (tmp_path / "log.csv").write_text("t_ms\n")
@@ -158,6 +165,7 @@ def test_prepare_output_overwrite_keeps_other_files(tmp_path):
     assert not (tmp_path / "log.csv").exists()
 
 
+@pytest.mark.serial
 def test_prepare_output_glob_artifacts_are_detected_and_wiped(tmp_path):
     artifacts = (*ARTIFACTS, "restart_recorder_*.npz")
     (tmp_path / "restart_recorder_1.5.npz").write_text("x")
@@ -174,6 +182,7 @@ def test_prepare_output_restart_and_overwrite_conflict(tmp_path):
         prepare_output(tmp_path, restart=True, overwrite=True, physics={})
 
 
+@pytest.mark.serial
 def test_prepare_output_restart_checks_the_physics(tmp_path):
     with pytest.raises(FileNotFoundError):
         prepare_output(tmp_path, restart=True, overwrite=False, physics={"a": 1})
@@ -184,6 +193,7 @@ def test_prepare_output_restart_checks_the_physics(tmp_path):
         prepare_output(tmp_path, restart=True, overwrite=False, physics={"a": 2})
 
 
+@pytest.mark.serial
 @pytest.mark.parametrize("reader", ["tomllib", "toml"])
 def test_resolved_settings_round_trip(tmp_path, monkeypatch, reader):
     """Read back alike with the standard library's tomllib and, where it has none
@@ -201,6 +211,7 @@ def test_resolved_settings_round_trip(tmp_path, monkeypatch, reader):
     }
 
 
+@pytest.mark.serial
 def test_prepare_output_corrupt_restart_json_raises_value_error(tmp_path):
     (tmp_path / checkpoint.RESTART_META).write_text("{not json")
     (tmp_path / "keep.txt").write_text("x")
@@ -215,12 +226,13 @@ def test_results_writer_resume_skips_a_name_without_times(tmp_path):
     f = dolfinx.fem.Function(_p1(mesh))
     ResultsWriter(tmp_path).write(1.0, {"u": f})
     writer = ResultsWriter(tmp_path)
-    writer.resume(["u", "never_written"])
+    writer.resume({"u": f, "never_written": f})
     assert writer._last == {"u": 1.0}
-    ResultsWriter(tmp_path / "empty").resume(["u"])  # no results.h5: sets nothing
+    ResultsWriter(tmp_path / "empty").resume({"u": f})  # no results.h5: sets nothing
 
 
+@pytest.mark.serial
 def test_results_writer_resume_propagates_a_real_read_failure(tmp_path):
     (tmp_path / RESULTS).write_text("not a bp folder")
     with pytest.raises(Exception):  # noqa: B017, PT011
-        ResultsWriter(tmp_path).resume(["u"])
+        ResultsWriter(tmp_path).resume({"u": dolfinx.fem.Function(_p1(_mesh()))})

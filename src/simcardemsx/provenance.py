@@ -8,6 +8,8 @@ from typing import Any
 
 from mpi4py import MPI
 
+from .utils import on_rank0
+
 PACKAGES = (
     "simcardemsx",
     "fenics-dolfinx",
@@ -58,11 +60,15 @@ def versions() -> dict[str, str | None]:
 
 
 def provenance(cwd: Path, comm: Any = MPI.COMM_WORLD) -> dict[str, Any]:
-    """Git state of ``cwd``, package versions, the communicator's size and the UTC time."""
-    return {
-        "git_commit": git_commit(cwd),
-        "git_dirty": git_dirty(cwd),
-        "versions": versions(),
-        "n_ranks": comm.size,
-        "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    }
+    """Git state of ``cwd``, package versions, the communicator's size and the UTC time,
+    as rank 0 finds them, on every rank; collective."""
+    return on_rank0(
+        comm,
+        lambda: {
+            "git_commit": git_commit(cwd),
+            "git_dirty": git_dirty(cwd),
+            "versions": versions(),
+            "n_ranks": comm.size,
+            "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        },
+    )

@@ -341,9 +341,11 @@ class SimulationController:
         ep_steps_per_mech * dt_ep`` (the EP loop's arithmetic, which ``t_n + dt_mech``
         can differ from in the last bit); and the error is raised. That is
         ``RuntimeError`` if ``advance`` returned ``False``, and otherwise the error
-        itself, unchanged. If the restore raises in turn, its error is raised with the
-        step's as its cause. An error from ``mech_callback`` is not rolled back: the
-        step is complete by then.
+        itself, unchanged. Under MPI the rollback is collective, so it needs every rank to
+        fail, as a solve that does not converge does: an error raised on one rank only
+        leaves the others waiting in a solve. If the restore raises in turn, its error is
+        raised with the step's as its cause. An error from ``mech_callback`` is not rolled
+        back: the step is complete by then.
         """
         self.t_failed = None
         t_n = self.t

@@ -46,6 +46,7 @@ from conftest import (
     _assert_same_state,
     _coupled_state,
     _crossbridge_factory,
+    _unit_cube,
     _vary_potential,
 )
 
@@ -61,6 +62,7 @@ from simcardemsx.checkpoint import (
 )
 from simcardemsx.conductivity import PulledBackConductivity
 from simcardemsx.controller import SimulationController
+from simcardemsx.utils import on_rank0
 
 DT_EP = 0.05
 DT_MECH = 1.0
@@ -71,10 +73,6 @@ N, K = 6, 3
 P = {"split": "zetasplit", "scheme": "monolithic"}
 
 _Build = Callable[[], SimulationController]
-
-
-def _unit_cube(n: int) -> dolfinx.mesh.Mesh:
-    return dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, n, n, n)
 
 
 @pytest.fixture
@@ -107,9 +105,8 @@ def build(
         ep: Literal["monodomain", "re+", "re-"] = "monodomain",
     ) -> SimulationController:
         modules = split_modules[split]
-        ep_mesh = _unit_cube(3)
+        ep_mesh = _unit_cube(3, side=0.01 if dynamic else 1.0)
         if dynamic:
-            ep_mesh.geometry.x[:] *= 0.01
             problem, backend = make_dynamic_mechanics(
                 modules.mechanics,
                 dt_ms=DT_MECH,
@@ -202,6 +199,13 @@ def _restart_matches_the_uninterrupted_run(
     _assert_same_state(_coupled_state(a), _coupled_state(c))
 
 
+def _rewrite(path, meta) -> None:
+    """Replace the JSON file ``path``, on rank 0 while the others wait, once every rank has
+    read what it needs of the old one."""
+    MPI.COMM_WORLD.barrier()
+    on_rank0(MPI.COMM_WORLD, lambda: path.write_text(json.dumps(meta)))
+
+
 def test_a_disk_restore_does_not_depend_on_the_conductivity_place(tmp_path, build):
     """Unlike a snapshot's restore (``test_rollback.py``'s order control), a checkpoint's
     reads every Function before any component's ``load_restart``, so ``u`` is back when
@@ -287,7 +291,7 @@ def test_restore_accepts_the_same_names_in_another_order(tmp_path, build):
     functions = meta["simcardemsx"]["functions"]
     meta["simcardemsx"]["functions"] = {ns: names[::-1] for ns, names in functions.items()}
     meta["ep"]["state_names"] = meta["ep"]["state_names"][::-1]
-    (tmp_path / RESTART_META).write_text(json.dumps(meta))
+    _rewrite((tmp_path / RESTART_META), meta)
 
     c = build()
     assert Checkpointer(c, tmp_path, physics=P).restore() == K * DT_MECH
@@ -303,7 +307,7 @@ def test_restore_refuses_another_set_of_ep_state_names(tmp_path, build):
     Checkpointer(b, tmp_path, physics=P).write()
     meta = json.loads((tmp_path / RESTART_META).read_text())
     meta["ep"]["state_names"] = [*meta["ep"]["state_names"][:-1], "not_a_state"]
-    (tmp_path / RESTART_META).write_text(json.dumps(meta))
+    _rewrite((tmp_path / RESTART_META), meta)
 
     c = build()
     raised = _refused(
@@ -346,7 +350,7 @@ def test_restore_refuses_another_kind_of_conductivity_and_undoes_it(tmp_path, bu
     Checkpointer(b, tmp_path, physics=P).write()
     meta = json.loads((tmp_path / RESTART_META).read_text())
     meta["conductivity"] = {"kind": "reference"}
-    (tmp_path / RESTART_META).write_text(json.dumps(meta))
+    _rewrite((tmp_path / RESTART_META), meta)
 
     c = _steps(build(), 1)  # a state unlike the checkpoint's, with d moved
     assert np.max(np.abs(c.conductivity.displacement.x.array)) > 0.0
@@ -417,7 +421,7 @@ def test_restore_refuses_a_component_this_run_lacks(tmp_path, build):
 
 def test_check_restart_refuses_a_restart_json_it_did_not_write(tmp_path):
     """pulse's CLI writes ``restart.json`` too, namespaced under ``"mechanics"`` only."""
-    (tmp_path / RESTART_META).write_text(json.dumps({"mechanics": {"physics_hash": "x"}}))
+    _rewrite(tmp_path / RESTART_META, {"mechanics": {"physics_hash": "x"}})
     with pytest.raises(ValueError, match="not written by"):
         check_restart(tmp_path, P)
 
@@ -428,7 +432,7 @@ def test_restore_refuses_a_time_not_in_restart_bp(tmp_path, build):
     meta_path = tmp_path / RESTART_META
     meta = json.loads(meta_path.read_text())
     meta["simcardemsx"]["t_ms"] = 7.0
-    meta_path.write_text(json.dumps(meta))
+    _rewrite(meta_path, meta)
 
     c = build()
     checkpointer = Checkpointer(c, tmp_path, physics=P)
@@ -656,7 +660,7 @@ def test_write_json_replaces_the_file_whole(tmp_path):
     write_json(path, {"b": 2.0})
     assert json.loads(path.read_text()) == {"b": 2.0}
     # A document that fails to serialize leaves the old file, and no temporary one.
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError if MPI.COMM_WORLD.rank == 0 else OSError):
         write_json(path, {"c": object()})
     assert json.loads(path.read_text()) == {"b": 2.0}
     assert sorted(p.name for p in tmp_path.iterdir()) == ["run.json"]

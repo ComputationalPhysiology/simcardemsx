@@ -3,9 +3,10 @@
 Call ``Recorder.step(t_ms, newton_iterations)`` after each ``backend.post_solve()`` and
 ``finish`` once at the end, whether the run completed or not, after the example's own
 files: ``run.json`` is what ``run.py`` takes as the mark of a finished run, so it is
-written last (:func:`finish_after_artifacts` does both, in that order). Serial only;
-writes on rank 0. Imported as ``from scheme_comparison.record import Recorder`` with
-``examples/`` on ``sys.path``.
+written last (:func:`finish_after_artifacts` does both, in that order). Under MPI every
+call is collective: the fields are gathered into the mesh's input cell order, so the files,
+written on rank 0, do not depend on the number of ranks beyond round-off. Imported as
+``from scheme_comparison.record import Recorder`` with ``examples/`` on ``sys.path``.
 """
 
 import contextlib
@@ -37,6 +38,11 @@ COLUMNS = [
     *[f"reversal_fraction_{f:g}" for f in metrics.FLOORS_PER_MS],
 ]
 
+
+#: ``point_order`` of ``snapshots.npz`` and the sidecars: how the points of a field are
+#: ordered. Files written before the recorder ran under MPI have no ``point_order``; their
+#: points are in the order of one process's dofs.
+POINT_ORDER = "input cells"
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +97,20 @@ class Recorder:
         # The run's provenance is the code it starts with.
         self.git_commit = _git_commit()
         self.git_dirty = _git_dirty()
+        # This rank's own cells' dofs, and the order that takes every rank's, one after
+        # the other, to the mesh's input cell order.
+        V, topology = backend.space, backend.mesh.topology
+        n_cells = topology.index_map(topology.dim).size_local
+        self._dofs = V.dofmap.list[:n_cells].copy()
+        self._order = np.argsort(
+            np.concatenate(self.comm.allgather(topology.original_cell_index[:n_cells])),
+        )
         dx = ufl.dx(domain=backend.mesh, metadata={"quadrature_degree": backend.quadrature_degree})
-        self.weights = dolfinx.fem.assemble_vector(
-            dolfinx.fem.form(ufl.TestFunction(backend.space) * dx),
-        ).array.copy()
+        self.weights = self._gather(
+            dolfinx.fem.assemble_vector(
+                dolfinx.fem.form(ufl.TestFunction(backend.space) * dx),
+            ).array,
+        )
 
         self.rows: list[list[float]] = []
         self.newton: list[int] = []
@@ -104,24 +120,30 @@ class Recorder:
             "tension_kPa": [],
             "stiffness_kPa": [],
         }
-        self._lmbda = backend.lmbda_prev.x.array.copy()
+        self._lmbda = self._gather(backend.lmbda_prev.x.array)
         self._d_prev: np.ndarray | None = None
         self._t = 0.0
         self._sidecar_t: float | None = None
         self.rows.append(self._row(0.0, 0, 0.0, [0.0] * len(metrics.FLOORS_PER_MS)))
         self._maybe_snapshot(0.0)
 
+    def _gather(self, values: np.ndarray) -> np.ndarray:
+        """``values``, an array over this rank's dofs of the backend's space, of the whole
+        mesh, on every rank: the points of each cell together, cells in input order."""
+        cells = np.concatenate(self.comm.allgather(values[self._dofs]))
+        return cells[self._order].ravel()
+
     def _row(self, t: float, iters: int, KaDl: float, reversals: list[float]) -> list[float]:
         b, w = self.backend, self.weights
-        lmbda = b.lmbda_prev.x.array
+        lmbda = self._gather(b.lmbda_prev.x.array)
         return [
             t,
             iters,
             metrics.weighted_mean(lmbda, w),
             float(lmbda.min()),
             float(lmbda.max()),
-            metrics.weighted_mean(b.tension_kPa.x.array, w),
-            float(b.stiffness_kPa.x.array.max()),
+            metrics.weighted_mean(self._gather(b.tension_kPa.x.array), w),
+            float(self._gather(b.stiffness_kPa.x.array).max()),
             KaDl,
             *reversals,
         ]
@@ -134,14 +156,14 @@ class Recorder:
         if abs(t - k * every) > 1e-9 * max(1.0, abs(t)):
             return
         self.snap_t.append(t)
-        self.snaps["lmbda"].append(self.backend.lmbda_prev.x.array.copy())
-        self.snaps["tension_kPa"].append(self.backend.tension_kPa.x.array.copy())
-        self.snaps["stiffness_kPa"].append(self.backend.stiffness_kPa.x.array.copy())
+        self.snaps["lmbda"].append(self._gather(self.backend.lmbda_prev.x.array))
+        self.snaps["tension_kPa"].append(self._gather(self.backend.tension_kPa.x.array))
+        self.snaps["stiffness_kPa"].append(self._gather(self.backend.stiffness_kPa.x.array))
 
     def step(self, t_ms: float, newton_iterations: int) -> None:
         b = self.backend
         dt = t_ms - self._t
-        lmbda = b.lmbda_prev.x.array.copy()
+        lmbda = self._gather(b.lmbda_prev.x.array)
         d_curr = lmbda - self._lmbda
         if self._d_prev is None:
             reversals = [0.0] * len(metrics.FLOORS_PER_MS)
@@ -150,7 +172,7 @@ class Recorder:
                 metrics.reversal_fraction(self._d_prev, d_curr, self.weights, f * dt)
                 for f in metrics.FLOORS_PER_MS
             ]
-        KaDl = float(np.max(np.abs(b.stiffness_kPa.x.array * d_curr)))
+        KaDl = float(np.max(np.abs(self._gather(b.stiffness_kPa.x.array) * d_curr)))
         self.rows.append(self._row(t_ms, newton_iterations, KaDl, reversals))
         self.newton.append(int(newton_iterations))
         self._maybe_snapshot(t_ms)
@@ -202,6 +224,7 @@ class Recorder:
             "has_d_prev": np.array(self._d_prev is not None),
             "d_prev": np.empty(0) if self._d_prev is None else self._d_prev,
             "t": np.array(self._t),
+            "point_order": np.array(POINT_ORDER),
         }
         for name, values in self.snaps.items():
             arrays[f"snap_{name}"] = np.array(values, dtype=float) if values else np.empty((0, 0))
@@ -225,13 +248,20 @@ class Recorder:
     def read_sidecar(self, folder: Path, t_ms: float) -> None:
         """Take the rows and snapshots back from the file written at ``t_ms``.
 
-        Raises ``ValueError`` if the file's time is not ``t_ms``. Everything is read
+        Raises ``ValueError`` if the file's time is not ``t_ms``, or its points are not in
+        :data:`POINT_ORDER` (a run started before the recorder used it). Everything is read
         into locals first, so a refusal leaves the recorder as it was.
         """
         with np.load(self._sidecar(folder, t_ms)) as data:
             t = float(data["t"])
             if t != t_ms:
                 raise ValueError(f"The recorder's sidecar is of t = {t} ms, not {t_ms} ms")
+            if "point_order" not in data or str(data["point_order"]) != POINT_ORDER:
+                raise ValueError(
+                    "The recorder's sidecar was written by an older version, with its points "
+                    "in another order: this run cannot be continued. Run it again with "
+                    "--overwrite",
+                )
             # Column 1 is the Newton count: an int, as step() wrote it.
             rows = [[float(row[0]), int(row[1]), *map(float, row[2:])] for row in data["rows"]]
             newton = [int(n) for n in data["newton"]]
@@ -267,6 +297,7 @@ class Recorder:
             arrays = {k: np.array(v) for k, v in self.snaps.items()}
             arrays["t_ms"] = np.array(self.snap_t)
             arrays["weights"] = self.weights
+            arrays["point_order"] = np.array(POINT_ORDER)
             np.savez(self.outdir / "snapshots.npz", **arrays)  # type: ignore[arg-type]
         t_end = self.run_info["t_end_ms"]
         reached = failure is None and abs(self._t - t_end) <= 1e-9 * max(1.0, t_end)

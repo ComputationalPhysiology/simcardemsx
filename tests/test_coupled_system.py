@@ -6,19 +6,14 @@ That values actually cross through the controller is gate 5, in
 
 import warnings
 
-from mpi4py import MPI
-
 import dolfinx
 import numpy as np
 import pytest
+from conftest import _assert_same_values, _unit_cube
 
 from simcardemsx.backends import GeneratedActivation
 from simcardemsx.conductivity import ReferenceConductivity
 from simcardemsx.controller import SimulationController
-
-
-def _unit_cube(n: int) -> dolfinx.mesh.Mesh:
-    return dolfinx.mesh.create_unit_cube(MPI.COMM_WORLD, n, n, n)
 
 
 def test_quadrature_degree_mismatch_raises(split_modules, make_ep_solver, make_mechanics):
@@ -343,7 +338,8 @@ def test_a_deformed_start_is_followed_at_construction(
 ):
     """Review Focus 1: a problem that starts deformed gives a nonzero displacement and a
     matrix assembled from it, with no step taken. One EP step equals that of a model whose
-    displacement was set by hand, bit for bit, and differs from the undeformed one."""
+    displacement was set by hand, bit for bit (in serial), and differs from the undeformed
+    one."""
     affine = np.array([[0.2, 0.05, 0.0], [0.0, -0.1, 0.0], [0.0, 0.0, 0.1]])
     _, ep_solver, conductivity, _ = _controller(
         split_modules,
@@ -359,7 +355,7 @@ def test_a_deformed_start_is_followed_at_construction(
     by_hand, hand_conductivity = make_ep_solver(modules.ep, _unit_cube(3))
     hand_conductivity.displacement.x.array[:] = d
     by_hand.pde.update_matrix()
-    np.testing.assert_array_equal(_diffuse_one_step(by_hand), followed)
+    _assert_same_values(_diffuse_one_step(by_hand), followed)
 
     undeformed, _ = make_ep_solver(modules.ep, _unit_cube(3))
     assert not np.array_equal(_diffuse_one_step(undeformed), followed)
@@ -389,7 +385,7 @@ def test_a_reference_conductivity_ignores_the_deformation(
 
     modules = split_modules["caisplit"]
     undeformed, _ = make_ep_solver(modules.ep, _unit_cube(3), conductivity="reference")
-    np.testing.assert_array_equal(_diffuse_one_step(undeformed), ignored)
+    _assert_same_values(_diffuse_one_step(undeformed), ignored)
     pulled_back, _, _, _ = _controller(
         split_modules,
         make_ep_solver,

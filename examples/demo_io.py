@@ -40,9 +40,11 @@ import functools
 import json
 import logging
 import warnings
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, cast
+
+from mpi4py import MPI
 
 import basix.ufl
 import dolfinx
@@ -61,6 +63,7 @@ from simcardemsx.results import (
     read_resolved_settings,
     stride,
 )
+from simcardemsx.utils import same_on_every_rank
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +73,8 @@ logger = logging.getLogger(__name__)
 RECORDER_ARTIFACTS = ("steps.csv", "snapshots.npz", "restart_recorder_*.npz")
 #: The ``results.h5`` names on the backend's quadrature space, which every demo saves.
 ACTIVATION_RESULTS = ("lmbda", "tension_kPa", "stiffness_kPa")
+#: How long a process that failed waits for the others to fail too (:func:`finish`).
+FAILURE_TIMEOUT_S = 60.0
 
 
 # ----------------------------------------------------------------------
@@ -126,7 +131,7 @@ def start_or_resume(
     results: ResultsWriter,
     *,
     restart: bool,
-    result_names: Iterable[str],
+    result_functions: Mapping[str, dolfinx.fem.Function],
     write_initial: Callable[[], None],
 ) -> list[dict[str, float]]:
     """Start the run's output, or restore the run and resume its output.
@@ -135,7 +140,7 @@ def start_or_resume(
     the rows at t = 0 (``results.h5`` and ``log.csv``); it returns ``[]``. A restart
     restores the checkpoint (``checkpointer.restore()``), keeps the rows of ``log`` up
     to its time (:meth:`~simcardemsx.results.CsvLog.resume`), takes each of
-    ``result_names``' last saved time from ``results.h5``
+    ``result_functions``' last saved time from ``results.h5``
     (:meth:`~simcardemsx.results.ResultsWriter.resume`), and returns the rows kept, the
     first of them the run's row at t = 0.
 
@@ -145,7 +150,7 @@ def start_or_resume(
     if restart:
         t = checkpointer.restore()
         kept = log.resume(t)
-        results.resume(result_names)
+        results.resume(result_functions)
         logger.info(f"Restarted from the checkpoint at t = {t} ms")
         return kept
     log.start()
@@ -253,9 +258,25 @@ def finish(
     ``run.json`` itself. As with a recorder, it is not guarded, and an error from an
     artifact is raised after it if the loop did not fail. Raises ``TypeError`` if both
     or neither are given.
+
+    Under MPI all of this is collective, so it is done only if every process finished, or
+    every one failed alike. Otherwise nothing is written, ``run.json`` included: a process
+    that failed (alone, if the others have not come here in :data:`FAILURE_TIMEOUT_S`)
+    returns, so that its error reaches :func:`~simcardemsx.utils.run_collectively`, which
+    ends the run, and one that did not fail raises ``RuntimeError``.
     """
     if (recorder is None) == (write_run is None):
         raise TypeError("finish takes exactly one of a recorder and write_run")
+    if MPI.COMM_WORLD.size > 1:
+        # 0: finished, 1: a step failed and was rolled back, 2: failed after a step
+        rolled_back = checkpointer.controller.t_failed is not None
+        state = 0 if failure is None else 1 if rolled_back else 2
+        timeout = None if failure is None else FAILURE_TIMEOUT_S
+        if not same_on_every_rank(MPI.COMM_WORLD, state, timeout):
+            if failure is None:
+                raise RuntimeError("Another process failed")
+            logger.error("Not every process failed: ending the run without its last files")
+            return
     finisher = recorder if recorder is not None else _WriteRun(cast(Callable, write_run))
     finish_after_artifacts(
         finisher,

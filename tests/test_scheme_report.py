@@ -17,6 +17,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+#: Run by one process: it starts processes, writes files or reads caches of its own.
+pytestmark = pytest.mark.serial
+
 EXAMPLES = Path(__file__).parent.parent / "examples"
 
 
@@ -555,6 +558,24 @@ def test_report_on_a_clean_root(report, modules, tmp_path):
         assert "RMS Ta / ref max RMS Ta" in section
         assert "max abs Δ mean Ta (kPa)" in section
         assert "order, mean Ta" in section
+
+
+def test_snapshots_of_two_point_orders_are_not_compared(report, modules, tmp_path):
+    """Older snapshots compare with each other; beside a newer one they are left out, and
+    the report says so."""
+    _, record, _ = modules
+    _small_root(record, tmp_path, biv=False)
+    report.LOAD_PROBLEMS.clear()
+    old = [r for g in report.discover(tmp_path).values() for s in g.values() for r in s.values()]
+    assert all(run.snaps for run in old)
+    assert report.LOAD_PROBLEMS == []
+
+    newer = old[0].path / "snapshots.npz"
+    np.savez(newer, point_order=np.array(record.POINT_ORDER), **old[0].snaps)
+    group = report.discover(tmp_path)[old[0].geometry, old[0].group]
+    runs = [run for ladder in group.values() for run in ladder.values()]
+    assert [run.path for run in runs if run.snaps] == [old[0].path]
+    assert len(report.LOAD_PROBLEMS) == len(runs) - 1 > 0
 
 
 def test_report_lists_a_truncated_run_json(report, modules, tmp_path):

@@ -18,6 +18,9 @@ import pytest
 from simcardemsx.controller import SimulationController
 from simcardemsx.datacollector import DataCollector, Timers
 
+#: Run by one process: it starts processes, writes files or reads caches of its own.
+pytestmark = pytest.mark.serial
+
 # Binary fractions, so the times below are exact.
 DT_EP = 0.125
 N = 2  # EP steps per mechanics step

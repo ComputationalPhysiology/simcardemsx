@@ -162,7 +162,10 @@ Ladders = dict[tuple[str, str], dict[str, dict[float, RunData]]]
 
 
 def discover(root: Path) -> Ladders:
-    """Group the runs by ``(geometry, group)``, then ``scheme``, then dt."""
+    """Group the runs by ``(geometry, group)``, then ``scheme``, then dt.
+
+    In a group whose snapshots are in different point orders (:func:`_drop_old_order`),
+    only those in the recorder's current order are kept."""
     out: Ladders = {}
     for dt_dir in sorted(p for p in root.glob("*/*/*/dt*") if p.is_dir()):
         if not (dt_dir / "run.json").exists():
@@ -177,7 +180,27 @@ def discover(root: Path) -> Ladders:
         geometry = group_dir.parent.name
         run = load_run(dt_dir, geometry, group_dir.name, scheme_dir.name)
         out.setdefault((geometry, group_dir.name), {}).setdefault(run.scheme, {})[run.dt] = run
+    for schemes in out.values():
+        _drop_old_order([run for ladder in schemes.values() for run in ladder.values()])
     return out
+
+
+def _drop_old_order(runs: list[RunData]) -> None:
+    """Leave out the older snapshots of a group that mixes two point orders.
+
+    Snapshots without a ``point_order`` were written before the recorder stored the points
+    by input cell. They compare with each other, but not with newer ones: the arrays have
+    the same shape, and their points do not correspond."""
+    old = [run for run in runs if run.snaps and "point_order" not in run.snaps]
+    if len(old) == sum(bool(run.snaps) for run in runs):
+        return
+    for run in old:
+        run.snaps = {}
+        _problem(
+            run.path / "snapshots.npz",
+            "left out: its points are in an older order than the group's other runs'. Run it "
+            "again (run.py --overwrite)",
+        )
 
 
 # --------------------------------------------------------------------------------------

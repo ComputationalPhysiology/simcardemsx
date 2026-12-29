@@ -33,6 +33,9 @@ from mpi4py import MPI
 import numpy as np
 import pytest
 
+#: Run by one process: it starts processes, writes files or reads caches of its own.
+pytestmark = pytest.mark.serial
+
 ROOT = Path(__file__).parent.parent
 EXAMPLES = ROOT / "examples"
 PHYSCARDEMS_CASE = ROOT / "third-party" / "physcardems" / "cases" / "rodero_05"

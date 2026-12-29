@@ -96,6 +96,31 @@ When the controller is built it checks that:
 - a conductivity (pulled back, or the reference one) is given exactly when the EP solver has
   a PDE, and it is on the PDE's mesh.
 
+## Running in parallel
+
+A coupled run works under MPI, with the same commands:
+
+```bash
+mpirun -n 4 python3 main.py --t-end 400
+```
+
+- The results do not depend on the number of processes beyond the round-off of the
+  parallel solves.
+- `simcardemsx.ode_model.load_ode_modules`, checkpoints and the output classes are *collective*:
+  call them on every process. Process 0 generates the code and writes the text files.
+- A checkpoint can be restarted on another number of processes. `results.h5` and
+  `restart.h5` are then rewritten once, in the new partition's numbering, before the run
+  continues them.
+- The examples' `post.py` runs in serial, on the output of any run.
+- Start a script with `simcardemsx.utils.run_collectively(main)`, as the examples do. It
+  destroys the solvers at the same point on every process, without which a run can hang,
+  and an uncaught error stops every process. A `finally` runs before that, so it must not
+  make a collective call when only one process failed; the examples check this in
+  `demo_io.finish`, which waits up to a minute for the other processes.
+- A solve that does not converge fails on every process, so the step is rolled back on
+  all of them. An error raised inside a step on one process only cannot be rolled back,
+  since the others are waiting in a solve: such a run hangs and must be stopped.
+
 ## Units
 
 simcardemsx works in **milliseconds** throughout, like beat and the `.ode` files. The

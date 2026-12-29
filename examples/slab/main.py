@@ -69,6 +69,7 @@ from simcardemsx.conductivity import Conductivity, PulledBackConductivity, Refer
 from simcardemsx.controller import SimulationController, dolfin_ode_solver
 from simcardemsx.ode_model import EP_SCHEME, load_ode_modules
 from simcardemsx.results import ARTIFACTS, CsvLog, ResultsWriter, write_resolved_settings
+from simcardemsx.utils import on_rank0, run_collectively
 
 HERE = Path(__file__).resolve().parent
 # scheme_comparison and demo_io sit next to this example, not in the installed package.
@@ -154,7 +155,6 @@ COMPRESSIBILITY = "Incompressible"
 BCS = {"X0": "u_x = 0", "Y0": "u_y = 0", "Z0": "u_z = 0", "base": "free"}
 
 EP_RESULTS = ("v", "cai")
-MECHANICS_RESULTS = ("u", "lmbda", "tension_kPa", "stiffness_kPa")
 LOG_FIELDS = ("t_ms", "newton_iterations", "lmbda_mean", "Ta_mean_kPa")
 #: Everything a run writes into its output folder, and so what --overwrite deletes.
 OUTPUT_ARTIFACTS = (*ARTIFACTS, *demo_io.RECORDER_ARTIFACTS)
@@ -477,8 +477,8 @@ def mesh_dir(dx: float) -> Path:
 
 def build_geometry(run_settings: Mapping[str, Any]) -> cardiac_geometries.geometry.Geometry:
     """The slab ``run_settings["geometry"]`` describes, read from :func:`mesh_dir`
-    (generated there first if it is missing), with the stimulus region as its cell tags
-    (``cfun``) and the mechanics quadrature degree.
+    (generated there first if it is missing, by rank 0 alone), with the stimulus region as
+    its cell tags (``cfun``) and the mechanics quadrature degree.
 
     The mesh is read from the directory's ``geometry.h5`` or, in a cache written before
     cardiac-geometriesx 0.24, its ``geometry.bp``. Raises ``ValueError`` if the mesh found
@@ -487,9 +487,12 @@ def build_geometry(run_settings: Mapping[str, Any]) -> cardiac_geometries.geomet
     comm = MPI.COMM_WORLD
     slab = {key: run_settings["geometry"][key] for key in SLAB}
     directory = mesh_dir(slab["dx"])
-    # One directory per resolution: the mesh is only generated when its directory is
-    # missing, and is checked against the slab asked for when it is not.
-    if not directory.is_dir():
+
+    def generate() -> None:
+        # One directory per resolution: the mesh is only generated when its directory is
+        # missing, and is checked against the slab asked for when it is not.
+        if directory.is_dir():
+            return
         cardiac_geometries.mesh.slab(
             outdir=directory,
             lx=slab["lx"],
@@ -500,9 +503,12 @@ def build_geometry(run_settings: Mapping[str, Any]) -> cardiac_geometries.geomet
             fiber_angle_endo=slab["fiber_angle_endo"],
             fiber_angle_epi=slab["fiber_angle_epi"],
             fiber_space=slab["fiber_space"],
-            comm=comm,
+            comm=MPI.COMM_SELF,
             use_dolfinx=True,
         )
+
+    # Rank 0 decides and generates: another rank could find the directory half written.
+    on_rank0(comm, generate)
     info = json.loads((directory / "info.json").read_text())
     # cardiac_geometries records the size as Lx, Ly and Lz.
     cached = {key: info[{"lx": "Lx", "ly": "Ly", "lz": "Lz"}.get(key, key)] for key in SLAB}
@@ -974,7 +980,7 @@ def main(argv: list[str] | None = None):
         log,
         results,
         restart=args.restart,
-        result_names=[*EP_RESULTS, *MECHANICS_RESULTS],
+        result_functions={**ep_fields, **mechanics_fields},
         write_initial=write_initial,
     )
 
@@ -1043,4 +1049,4 @@ def main(argv: list[str] | None = None):
 
 
 if __name__ == "__main__":
-    main()
+    run_collectively(main)
