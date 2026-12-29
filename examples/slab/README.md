@@ -18,7 +18,7 @@ by the displacement and colored by the active tension `Ta`, on one color range:
 ![v, cai, Ta and the stretch of the three splits, and their differences](media/splits.png)
 
 Made by `python3 compare_splits.py --overwrite --media` (400 ms, `--dt-mech 1`). The three
-runs ran and the media were drawn at commit `229486d`, on a clean tree, with the pulled-back
+runs ran and the media were drawn at commit `f273df4`, on a clean tree, with the pulled-back
 conductivity and beat 0.17.2's CG and AMG for the PDE: `provenance.json` records each run's own provenance (`runs.<split>.provenance`, with
 `git_dirty: false`) beside its settings, and the drawing's (`provenance`), with the versions.
 **Computed locally, not by CI.**
@@ -31,15 +31,15 @@ of the zeta split's trace (its maximum minus its minimum over the run),
 
 | split | `v` | `cai` | `Ta` | stretch |
 | --- | --- | --- | --- | --- |
-| `cai` | 5.8e-3 | 4.0e-2 | 3.5e-2 | 1.9e-2 |
+| `cai` | 7.1e-4 | 2.9e-2 | 1.6e-2 | 1.7e-2 |
 | `catrpn` | 7.6e-4 | 4.8e-3 | 1.3e-2 | 1.4e-2 |
 
 The range is the scale because the stretch stays near 1: the zeta slab shortens by 18.6% (its
 mean stretch falls from 1 to 0.814), so a difference divided by the stretch's largest value
-would look about five times smaller than it is. The splits agree to within 4% of each
-quantity's range: the Ca_i split differs most, by 4.0e-2 in `cai` and 3.5e-2 in `Ta`; the
-stretch differs by 1.9e-2 (Ca_i) and 1.4e-2 (CaTRPN) of its 0.186 excursion; and `v` agrees to
-within 0.6%. Which split to use is a numerical choice, not a modelling one, and the differences
+would look about five times smaller than it is. The splits agree to within 3% of each
+quantity's range: the Ca_i split differs most, by 2.9e-2 in `cai` and 1.6e-2 in `Ta`; the
+stretch differs by 1.7e-2 (Ca_i) and 1.4e-2 (CaTRPN) of its 0.186 excursion; and `v` agrees to
+within 0.08%. Which split to use is a numerical choice, not a modelling one, and the differences
 above are its size on this slab. They are measured on volume means of one 400 ms beat, not a
 bound for other geometries.
 
@@ -63,7 +63,7 @@ What crosses between EP and mechanics, as `resolve()` finds it (measured by `com
 | `cai` | `cai` | `J_TRPN` | yes |
 | `catrpn` | `CaTRPN` | none | yes |
 
-The loop took 39.0 s (`zeta`), 38.4 s (`cai`) and 43.5 s (`catrpn`) for the 400 ms.
+The loop took 39.1 s (`zeta`), 46.5 s (`cai`) and 42.3 s (`catrpn`) for the 400 ms.
 
 ## Running
 

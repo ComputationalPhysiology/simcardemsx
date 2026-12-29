@@ -1,20 +1,20 @@
 {
   "provenance": {
-    "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+    "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
     "git_dirty": false,
     "versions": {
-      "simcardemsx": "0.1.0",
+      "simcardemsx": "0.5.0",
       "fenics-dolfinx": "0.11.0.post0",
-      "fenicsx-pulse": "0.11.1",
-      "fenicsx-beat": "0.14.0",
-      "gotranx": "2.11.0",
-      "crossbridge": "0.3.4",
-      "io4dolfinx": "1.3.0",
-      "numpy": "2.5.3",
+      "fenicsx-pulse": "0.14.0",
+      "fenicsx-beat": "0.17.2",
+      "gotranx": "2.13.0",
+      "crossbridge": "0.8.0",
+      "io4dolfinx": "2.3.0",
+      "numpy": "2.5.5",
       "petsc4py": "3.25.1"
     },
     "n_ranks": 1,
-    "utc": "2026-11-28T09:20:20.167324+00:00"
+    "utc": "2026-12-29T19:34:49.625270+00:00"
   },
   "runs": {
     "element/dynamic-zetasplit/monolithic/dt0.05": {
@@ -45,14 +45,14 @@
         "steps": 3000
       },
       "timings": {
-        "setup_s": 0.09279841708485037,
-        "mech_s": 3.158067697659135,
-        "loop_s": 3.5184498770395294,
-        "total_s": 3.611248877015896
+        "setup_s": 0.14909370899840724,
+        "mech_s": 3.518276288828929,
+        "loop_s": 4.102942001991323,
+        "total_s": 4.252036085992586
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:29.640056+00:00"
+      "utc": "2026-12-29T19:28:35.643743+00:00"
     },
     "element/dynamic-zetasplit/monolithic/dt0.25": {
       "study": "dynamic-zetasplit",
@@ -83,14 +83,14 @@
         "steps": 600
       },
       "timings": {
-        "setup_s": 0.0881697089644149,
-        "mech_s": 0.6425726155284792,
-        "loop_s": 0.7141933339880779,
-        "total_s": 0.8023636259604245
+        "setup_s": 0.14521175000118092,
+        "mech_s": 0.6838048860809067,
+        "loop_s": 0.7911989999993239,
+        "total_s": 0.9364110000024084
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:22.491559+00:00"
+      "utc": "2026-12-29T19:28:27.194830+00:00"
     },
     "element/dynamic-zetasplit/monolithic/dt0.5": {
       "study": "dynamic-zetasplit",
@@ -120,14 +120,14 @@
         "steps": 300
       },
       "timings": {
-        "setup_s": 0.087229665950872,
-        "mech_s": 0.34660066885408014,
-        "loop_s": 0.3837856659665704,
-        "total_s": 0.4710157079389319
+        "setup_s": 0.14545720799651463,
+        "mech_s": 0.374025744953542,
+        "loop_s": 0.4310402499977499,
+        "total_s": 0.5764977499929955
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:21.682662+00:00"
+      "utc": "2026-12-29T19:28:26.254936+00:00"
     },
     "element/dynamic-zetasplit/monolithic/dt1": {
       "study": "dynamic-zetasplit",
@@ -158,14 +158,14 @@
         "steps": 150
       },
       "timings": {
-        "setup_s": 0.09035333397332579,
-        "mech_s": 0.17604475328698754,
-        "loop_s": 0.194340126006864,
-        "total_s": 0.2846940419403836
+        "setup_s": 0.13582166700507514,
+        "mech_s": 0.19300600592396222,
+        "loop_s": 0.22240808299102355,
+        "total_s": 0.35823045899451245
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:21.207776+00:00"
+      "utc": "2026-12-29T19:28:25.676165+00:00"
     },
     "element/dynamic-zetasplit/monolithic/dt2": {
       "study": "dynamic-zetasplit",
@@ -196,14 +196,14 @@
         "steps": 75
       },
       "timings": {
-        "setup_s": 0.10105083300732076,
-        "mech_s": 0.09387533436529338,
-        "loop_s": 0.10280520806554705,
-        "total_s": 0.20385654096025974
+        "setup_s": 0.1494364999962272,
+        "mech_s": 0.09900745598133653,
+        "loop_s": 0.11252741698990576,
+        "total_s": 0.26196458299818914
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:20.915939+00:00"
+      "utc": "2026-12-29T19:28:25.316056+00:00"
     },
     "element/dynamic-zetasplit/segregated/dt0.25": {
       "study": "dynamic-zetasplit",
@@ -233,14 +233,14 @@
         "steps": 600
       },
       "timings": {
-        "setup_s": 0.09068133297841996,
-        "mech_s": 0.6805738997645676,
-        "loop_s": 0.7494555419543758,
-        "total_s": 0.8401372500229627
+        "setup_s": 0.15449808399716858,
+        "mech_s": 0.6412036179535789,
+        "loop_s": 0.7502938339894172,
+        "total_s": 0.9047924589976901
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:24.276427+00:00"
+      "utc": "2026-12-29T19:28:29.205640+00:00"
     },
     "element/dynamic-zetasplit/segregated/dt0.5": {
       "study": "dynamic-zetasplit",
@@ -270,14 +270,14 @@
         "steps": 300
       },
       "timings": {
-        "setup_s": 0.09317720797844231,
-        "mech_s": 0.3391620807815343,
-        "loop_s": 0.3745209170738235,
-        "total_s": 0.46769841702189296
+        "setup_s": 0.1546030830068048,
+        "mech_s": 0.3236324580211658,
+        "loop_s": 0.3790773750079097,
+        "total_s": 0.5336807919957209
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:23.429515+00:00"
+      "utc": "2026-12-29T19:28:28.296961+00:00"
     },
     "element/dynamic-zetasplit/segregated/dt1": {
       "study": "dynamic-zetasplit",
@@ -308,14 +308,14 @@
         "steps": 150
       },
       "timings": {
-        "setup_s": 0.09042216697707772,
-        "mech_s": 0.19214450137224048,
-        "loop_s": 0.21058895892929286,
-        "total_s": 0.3010115419747308
+        "setup_s": 0.1510049579956103,
+        "mech_s": 0.17767892197298352,
+        "loop_s": 0.20404933400277514,
+        "total_s": 0.3550545829930343
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:22.957975+00:00"
+      "utc": "2026-12-29T19:28:27.760868+00:00"
     },
     "element/dynamic-zetasplit/segregated/dt2": {
       "study": "dynamic-zetasplit",
@@ -349,14 +349,14 @@
         "steps": 16
       },
       "timings": {
-        "setup_s": 0.09449670801404864,
-        "mech_s": 0.06188966298941523,
-        "loop_s": 0.06479254201985896,
-        "total_s": 0.1592896250076592
+        "setup_s": 0.14911625000240747,
+        "mech_s": 0.05538487702142447,
+        "loop_s": 0.058736209000926465,
+        "total_s": 0.2078527080011554
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:22.653624+00:00"
+      "utc": "2026-12-29T19:28:27.404298+00:00"
     },
     "element/dynamic-zetasplit/stabilized/dt0.25": {
       "study": "dynamic-zetasplit",
@@ -386,14 +386,14 @@
         "steps": 600
       },
       "timings": {
-        "setup_s": 0.08905049995519221,
-        "mech_s": 0.6420388385886326,
-        "loop_s": 0.7108159170020372,
-        "total_s": 0.7998669169610366
+        "setup_s": 0.15106308300164528,
+        "mech_s": 0.6304701180633856,
+        "loop_s": 0.7341328339971369,
+        "total_s": 0.8851962920016376
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:26.012716+00:00"
+      "utc": "2026-12-29T19:28:31.379324+00:00"
     },
     "element/dynamic-zetasplit/stabilized/dt0.5": {
       "study": "dynamic-zetasplit",
@@ -423,14 +423,14 @@
         "steps": 300
       },
       "timings": {
-        "setup_s": 0.09193137497641146,
-        "mech_s": 0.32656562072224915,
-        "loop_s": 0.3618638749467209,
-        "total_s": 0.4537956250132993
+        "setup_s": 0.15239387500332668,
+        "mech_s": 0.31684637410216965,
+        "loop_s": 0.3688784999976633,
+        "total_s": 0.5212727080070181
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:25.207221+00:00"
+      "utc": "2026-12-29T19:28:30.490583+00:00"
     },
     "element/dynamic-zetasplit/stabilized/dt1": {
       "study": "dynamic-zetasplit",
@@ -460,14 +460,14 @@
         "steps": 150
       },
       "timings": {
-        "setup_s": 0.0933394170133397,
-        "mech_s": 0.16582162457052618,
-        "loop_s": 0.18395400105509907,
-        "total_s": 0.2772937919944525
+        "setup_s": 0.3167110420035897,
+        "mech_s": 0.16015493105805945,
+        "loop_s": 0.1853151249961229,
+        "total_s": 0.5020265010098228
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:24.749673+00:00"
+      "utc": "2026-12-29T19:28:29.967198+00:00"
     },
     "element/dynamic-zetasplit/stabilized/dt2": {
       "study": "dynamic-zetasplit",
@@ -498,14 +498,14 @@
         "steps": 75
       },
       "timings": {
-        "setup_s": 0.09005120804067701,
-        "mech_s": 0.0886025836225599,
-        "loop_s": 0.09786616696510464,
-        "total_s": 0.1879176249494776
+        "setup_s": 0.15485783299664035,
+        "mech_s": 0.08757632704509888,
+        "loop_s": 0.10110833399812691,
+        "total_s": 0.25596662500174716
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:24.467651+00:00"
+      "utc": "2026-12-29T19:28:29.463631+00:00"
     },
     "element/static-caisplit/monolithic/dt0.01": {
       "study": "static-caisplit",
@@ -535,14 +535,14 @@
         "steps": 4000
       },
       "timings": {
-        "setup_s": 0.28310558397788554,
-        "mech_s": 5.411429023370147,
-        "loop_s": 5.83971550303977,
-        "total_s": 6.122821627999656
+        "setup_s": 0.18245691699848976,
+        "mech_s": 5.511649071981083,
+        "loop_s": 6.225186919007683,
+        "total_s": 6.407644128004904
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:51.963089+00:00"
+      "utc": "2026-12-29T19:28:52.784218+00:00"
     },
     "element/static-caisplit/monolithic/dt0.05": {
       "study": "static-caisplit",
@@ -572,14 +572,14 @@
         "steps": 800
       },
       "timings": {
-        "setup_s": 0.10004204197321087,
-        "mech_s": 1.1493592481128871,
-        "loop_s": 1.2380355009809136,
-        "total_s": 1.338077791966498
+        "setup_s": 0.1751760839979397,
+        "mech_s": 1.1535919438756537,
+        "loop_s": 1.2986741249915212,
+        "total_s": 1.4738505839923164
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:33.539991+00:00"
+      "utc": "2026-12-29T19:28:39.188537+00:00"
     },
     "element/static-caisplit/monolithic/dt0.1": {
       "study": "static-caisplit",
@@ -609,14 +609,14 @@
         "steps": 400
       },
       "timings": {
-        "setup_s": 0.28715520806144923,
-        "mech_s": 0.6763974467758089,
-        "loop_s": 0.721552083035931,
-        "total_s": 1.0087076670024544
+        "setup_s": 0.18691229200339876,
+        "mech_s": 0.6797334080620203,
+        "loop_s": 0.7512627920077648,
+        "total_s": 0.9381753760098945
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:32.195068+00:00"
+      "utc": "2026-12-29T19:28:37.710399+00:00"
     },
     "element/static-caisplit/monolithic/dt0.25": {
       "study": "static-caisplit",
@@ -647,14 +647,14 @@
         "steps": 160
       },
       "timings": {
-        "setup_s": 0.1019610419170931,
-        "mech_s": 0.2907829196192324,
-        "loop_s": 0.30898870795499533,
-        "total_s": 0.4109500419581309
+        "setup_s": 0.17634429200552404,
+        "mech_s": 0.29865866794716567,
+        "loop_s": 0.3280172500089975,
+        "total_s": 0.5043618339987006
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:31.181741+00:00"
+      "utc": "2026-12-29T19:28:36.769392+00:00"
     },
     "element/static-caisplit/monolithic/dt0.5": {
       "study": "static-caisplit",
@@ -685,14 +685,14 @@
         "steps": 80
       },
       "timings": {
-        "setup_s": 0.29361854202579707,
-        "mech_s": 0.15004158043302596,
-        "loop_s": 0.15916283405385911,
-        "total_s": 0.4527817500056699
+        "setup_s": 0.17493774999456946,
+        "mech_s": 0.15418378988397308,
+        "loop_s": 0.1697949579975102,
+        "total_s": 0.3447332079958869
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:30.767270+00:00"
+      "utc": "2026-12-29T19:28:36.263260+00:00"
     },
     "element/static-caisplit/monolithic/dt1": {
       "study": "static-caisplit",
@@ -723,14 +723,14 @@
         "steps": 40
       },
       "timings": {
-        "setup_s": 0.5854172499384731,
-        "mech_s": 0.0772166692186147,
-        "loop_s": 0.08188170893117785,
-        "total_s": 0.6672993339598179
+        "setup_s": 0.18070891700335778,
+        "mech_s": 0.08030275304918177,
+        "loop_s": 0.08910570800071582,
+        "total_s": 0.26981508400058374
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:30.311722+00:00"
+      "utc": "2026-12-29T19:28:35.917051+00:00"
     },
     "element/static-caisplit/segregated/dt0.05": {
       "study": "static-caisplit",
@@ -769,14 +769,14 @@
         "steps": 416
       },
       "timings": {
-        "setup_s": 0.24659345799591392,
-        "mech_s": 1.24187400075607,
-        "loop_s": 1.2946822930825874,
-        "total_s": 1.541276208939962
+        "setup_s": 0.1832139170001028,
+        "mech_s": 1.4126500090496847,
+        "loop_s": 1.5233718339877669,
+        "total_s": 1.7065860840084497
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:42.290433+00:00"
+      "utc": "2026-12-29T19:28:42.947162+00:00"
     },
     "element/static-caisplit/segregated/dt0.1": {
       "study": "static-caisplit",
@@ -801,14 +801,14 @@
         "steps": 197
       },
       "timings": {
-        "setup_s": 0.24465712497476488,
-        "mech_s": 0.5143035848159343,
-        "loop_s": 0.5411894170101732,
-        "total_s": 0.7858468329068273
+        "setup_s": 0.17981895800039638,
+        "mech_s": 0.7145303779980168,
+        "loop_s": 0.7793234590062639,
+        "total_s": 0.9591427080013091
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:40.744329+00:00"
+      "utc": "2026-12-29T19:28:41.237346+00:00"
     },
     "element/static-caisplit/segregated/dt0.25": {
       "study": "static-caisplit",
@@ -847,14 +847,14 @@
         "steps": 89
       },
       "timings": {
-        "setup_s": 0.2452355830464512,
-        "mech_s": 0.2529419540660456,
-        "loop_s": 0.26495270908344537,
-        "total_s": 0.5101886249613017
+        "setup_s": 0.1815357919986127,
+        "mech_s": 0.2434737100120401,
+        "loop_s": 0.261162584007252,
+        "total_s": 0.4426987090118928
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:39.954535+00:00"
+      "utc": "2026-12-29T19:28:40.276328+00:00"
     },
     "element/static-caisplit/segregated/dt0.5": {
       "study": "static-caisplit",
@@ -890,14 +890,14 @@
         "steps": 58
       },
       "timings": {
-        "setup_s": 5.302372419042513,
-        "mech_s": 0.1726167486049235,
-        "loop_s": 0.18072845903225243,
-        "total_s": 5.48310129402671
+        "setup_s": 0.1834989999915706,
+        "mech_s": 0.16738391407125164,
+        "loop_s": 0.1783793750073528,
+        "total_s": 0.3618787500017788
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:39.441308+00:00"
+      "utc": "2026-12-29T19:28:39.832170+00:00"
     },
     "element/static-caisplit/segregated/dt1": {
       "study": "static-caisplit",
@@ -931,14 +931,14 @@
         "steps": 30
       },
       "timings": {
-        "setup_s": 0.29595312604214996,
-        "mech_s": 0.10982929251622409,
-        "loop_s": 0.11522525001782924,
-        "total_s": 0.41117904195562005
+        "setup_s": 0.18076250000740401,
+        "mech_s": 0.0917522059608018,
+        "loop_s": 0.09755595799651928,
+        "total_s": 0.2783186669985298
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:33.954861+00:00"
+      "utc": "2026-12-29T19:28:39.469078+00:00"
     },
     "element/static-caisplit/stabilized/dt0.05": {
       "study": "static-caisplit",
@@ -968,14 +968,14 @@
         "steps": 800
       },
       "timings": {
-        "setup_s": 0.24637083406560123,
-        "mech_s": 1.1197086297906935,
-        "loop_s": 1.2186121670529246,
-        "total_s": 1.4649833759758621
+        "setup_s": 0.17975233400647994,
+        "mech_s": 1.1651905530743534,
+        "loop_s": 1.3316742510069162,
+        "total_s": 1.5114269589976175
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:45.820716+00:00"
+      "utc": "2026-12-29T19:28:46.361812+00:00"
     },
     "element/static-caisplit/stabilized/dt0.1": {
       "study": "static-caisplit",
@@ -1005,14 +1005,14 @@
         "steps": 400
       },
       "timings": {
-        "setup_s": 0.24580883304588497,
-        "mech_s": 0.5630891812033951,
-        "loop_s": 0.6118093760451302,
-        "total_s": 0.8576187500730157
+        "setup_s": 0.18496966600650921,
+        "mech_s": 0.5664604541379958,
+        "loop_s": 0.6426171670027543,
+        "total_s": 0.827587207997567
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:44.349235+00:00"
+      "utc": "2026-12-29T19:28:44.846041+00:00"
     },
     "element/static-caisplit/stabilized/dt0.25": {
       "study": "static-caisplit",
@@ -1042,14 +1042,14 @@
         "steps": 160
       },
       "timings": {
-        "setup_s": 0.24280825001187623,
-        "mech_s": 0.22940670372918248,
-        "loop_s": 0.2493298330809921,
-        "total_s": 0.4921384169720113
+        "setup_s": 0.1833554579934571,
+        "mech_s": 0.23155450291233137,
+        "loop_s": 0.2624541249970207,
+        "total_s": 0.44580979099555407
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:43.487135+00:00"
+      "utc": "2026-12-29T19:28:44.015864+00:00"
     },
     "element/static-caisplit/stabilized/dt0.5": {
       "study": "static-caisplit",
@@ -1079,14 +1079,14 @@
         "steps": 80
       },
       "timings": {
-        "setup_s": 0.2474930000025779,
-        "mech_s": 0.11376137705519795,
-        "loop_s": 0.12397791701368988,
-        "total_s": 0.37147116695996374
+        "setup_s": 0.1861873339948943,
+        "mech_s": 0.1311697549681412,
+        "loop_s": 0.14960691700980533,
+        "total_s": 0.3357947089971276
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:42.991602+00:00"
+      "utc": "2026-12-29T19:28:43.568477+00:00"
     },
     "element/static-caisplit/stabilized/dt1": {
       "study": "static-caisplit",
@@ -1116,14 +1116,14 @@
         "steps": 40
       },
       "timings": {
-        "setup_s": 0.25362937501631677,
-        "mech_s": 0.06504104298073798,
-        "loop_s": 0.07029820908792317,
-        "total_s": 0.3239277920220047
+        "setup_s": 0.2080583339993609,
+        "mech_s": 0.06613820900383871,
+        "loop_s": 0.07415400000172667,
+        "total_s": 0.28221262599981856
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:42.617337+00:00"
+      "utc": "2026-12-29T19:28:43.231221+00:00"
     },
     "element/static-zetasplit/monolithic/dt0.01": {
       "study": "static-zetasplit",
@@ -1153,14 +1153,14 @@
         "steps": 8000
       },
       "timings": {
-        "setup_s": 0.10484866704791784,
-        "mech_s": 11.246338763041422,
-        "loop_s": 12.214231171063147,
-        "total_s": 12.319080171990208
+        "setup_s": 0.17843895799887832,
+        "mech_s": 11.595885410119081,
+        "loop_s": 13.140924005012494,
+        "total_s": 13.319363463000627
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:20:17.056178+00:00"
+      "utc": "2026-12-29T19:29:20.908825+00:00"
     },
     "element/static-zetasplit/monolithic/dt0.05": {
       "study": "static-zetasplit",
@@ -1190,14 +1190,14 @@
         "steps": 1600
       },
       "timings": {
-        "setup_s": 0.10715287504717708,
-        "mech_s": 2.242589072789997,
-        "loop_s": 2.4356025839224458,
-        "total_s": 2.5427560430252925
+        "setup_s": 0.1810576249990845,
+        "mech_s": 2.301522452311474,
+        "loop_s": 2.6136901680001756,
+        "total_s": 2.7947480430011638
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:57.221349+00:00"
+      "utc": "2026-12-29T19:28:58.863465+00:00"
     },
     "element/static-zetasplit/monolithic/dt0.1": {
       "study": "static-zetasplit",
@@ -1227,14 +1227,14 @@
         "steps": 800
       },
       "timings": {
-        "setup_s": 0.10519983305130154,
-        "mech_s": 1.133775210706517,
-        "loop_s": 1.22879829199519,
-        "total_s": 1.3339985010679811
+        "setup_s": 0.1932078329991782,
+        "mech_s": 1.2001940328482306,
+        "loop_s": 1.3587748749996535,
+        "total_s": 1.5519831249985145
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:54.669352+00:00"
+      "utc": "2026-12-29T19:28:56.061700+00:00"
     },
     "element/static-zetasplit/monolithic/dt0.25": {
       "study": "static-zetasplit",
@@ -1264,14 +1264,14 @@
         "steps": 320
       },
       "timings": {
-        "setup_s": 0.10789474996272475,
-        "mech_s": 0.512506335391663,
-        "loop_s": 0.5514805839629844,
-        "total_s": 0.659375709015876
+        "setup_s": 0.18350354199355934,
+        "mech_s": 0.5457039279426681,
+        "loop_s": 0.6131657499936409,
+        "total_s": 0.7966695840004832
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:53.327863+00:00"
+      "utc": "2026-12-29T19:28:54.505471+00:00"
     },
     "element/static-zetasplit/monolithic/dt0.5": {
       "study": "static-zetasplit",
@@ -1302,14 +1302,14 @@
         "steps": 160
       },
       "timings": {
-        "setup_s": 0.10310083394870162,
-        "mech_s": 0.29403428942896426,
-        "loop_s": 0.3136955000227317,
-        "total_s": 0.4167967509711161
+        "setup_s": 0.17978058400331065,
+        "mech_s": 0.2928355041076429,
+        "loop_s": 0.3233554170001298,
+        "total_s": 0.5031365009926958
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:52.664645+00:00"
+      "utc": "2026-12-29T19:28:53.706309+00:00"
     },
     "element/static-zetasplit/monolithic/dt1": {
       "study": "static-zetasplit",
@@ -1340,14 +1340,14 @@
         "steps": 80
       },
       "timings": {
-        "setup_s": 0.1085375000257045,
-        "mech_s": 0.15777825214900076,
-        "loop_s": 0.168098249938339,
-        "total_s": 0.27663604205008596
+        "setup_s": 0.1771688750013709,
+        "mech_s": 0.22060704101750161,
+        "loop_s": 0.23596445898874663,
+        "total_s": 0.4131336669961456
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:52.244571+00:00"
+      "utc": "2026-12-29T19:28:53.201495+00:00"
     },
     "element/static-zetasplit/segregated/dt0.05": {
       "study": "static-zetasplit",
@@ -1372,14 +1372,14 @@
         "steps": 226
       },
       "timings": {
-        "setup_s": 0.11014200001955032,
-        "mech_s": 0.5906075442908332,
-        "loop_s": 0.6189057499868795,
-        "total_s": 0.7290481670061126
+        "setup_s": 0.19657166699471418,
+        "mech_s": 0.6077591309585841,
+        "loop_s": 0.6540585829934571,
+        "total_s": 0.850630500994157
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:59.245319+00:00"
+      "utc": "2026-12-29T19:29:01.309283+00:00"
     },
     "element/static-zetasplit/segregated/dt0.1": {
       "study": "static-zetasplit",
@@ -1404,14 +1404,14 @@
         "steps": 154
       },
       "timings": {
-        "setup_s": 0.10961958393454552,
-        "mech_s": 0.39496616821270436,
-        "loop_s": 0.41431195801123977,
-        "total_s": 0.5239318339154124
+        "setup_s": 0.21526162499503698,
+        "mech_s": 0.4130546678643441,
+        "loop_s": 0.44459270901279524,
+        "total_s": 0.6598546659952262
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:58.512798+00:00"
+      "utc": "2026-12-29T19:29:00.456604+00:00"
     },
     "element/static-zetasplit/segregated/dt0.25": {
       "study": "static-zetasplit",
@@ -1436,14 +1436,14 @@
         "steps": 62
       },
       "timings": {
-        "setup_s": 0.17844966694246978,
-        "mech_s": 0.17561100400052965,
-        "loop_s": 0.18425179203040898,
-        "total_s": 0.3627017920371145
+        "setup_s": 0.1884391250059707,
+        "mech_s": 0.16329470694472548,
+        "loop_s": 0.1757747079973342,
+        "total_s": 0.3642140840092907
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:57.985677+00:00"
+      "utc": "2026-12-29T19:28:59.795002+00:00"
     },
     "element/static-zetasplit/segregated/dt0.5": {
       "study": "static-zetasplit",
@@ -1468,14 +1468,14 @@
         "steps": 32
       },
       "timings": {
-        "setup_s": 0.1095500000519678,
-        "mech_s": 0.09258112090174109,
-        "loop_s": 0.09698808297980577,
-        "total_s": 0.206538415979594
+        "setup_s": 0.1923870419996092,
+        "mech_s": 0.09171079097723123,
+        "loop_s": 0.09820995799964294,
+        "total_s": 0.29059733399481047
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:57.620065+00:00"
+      "utc": "2026-12-29T19:28:59.426756+00:00"
     },
     "element/static-zetasplit/segregated/dt1": {
       "study": "static-zetasplit",
@@ -1508,14 +1508,14 @@
         "steps": 19
       },
       "timings": {
-        "setup_s": 0.1131188339786604,
-        "mech_s": 0.07098150008823723,
-        "loop_s": 0.07355062500573695,
-        "total_s": 0.1866697509540245
+        "setup_s": 0.19086966699978802,
+        "mech_s": 0.07418129101279192,
+        "loop_s": 0.07841045799432322,
+        "total_s": 0.26928045898966957
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:57.411175+00:00"
+      "utc": "2026-12-29T19:28:59.135002+00:00"
     },
     "element/static-zetasplit/stabilized/dt0.05": {
       "study": "static-zetasplit",
@@ -1545,14 +1545,14 @@
         "steps": 1600
       },
       "timings": {
-        "setup_s": 0.11207795806694776,
-        "mech_s": 2.270525765721686,
-        "loop_s": 2.4737724179867655,
-        "total_s": 2.5858508350793272
+        "setup_s": 0.1938593340018997,
+        "mech_s": 2.3949823878647294,
+        "loop_s": 2.731871376003255,
+        "total_s": 2.9257311270048376
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:20:04.701810+00:00"
+      "utc": "2026-12-29T19:29:07.560176+00:00"
     },
     "element/static-zetasplit/stabilized/dt0.1": {
       "study": "static-zetasplit",
@@ -1582,14 +1582,14 @@
         "steps": 800
       },
       "timings": {
-        "setup_s": 0.11199416604358703,
-        "mech_s": 1.1502591611351818,
-        "loop_s": 1.2526497090002522,
-        "total_s": 1.3646444169571623
+        "setup_s": 0.20141583400254603,
+        "mech_s": 1.1686143729748437,
+        "loop_s": 1.3276489170093555,
+        "total_s": 1.5290650840033777
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:20:02.106323+00:00"
+      "utc": "2026-12-29T19:29:04.627239+00:00"
     },
     "element/static-zetasplit/stabilized/dt0.25": {
       "study": "static-zetasplit",
@@ -1620,14 +1620,14 @@
         "steps": 320
       },
       "timings": {
-        "setup_s": 0.1269600000232458,
-        "mech_s": 0.5886031338013709,
-        "loop_s": 0.6343682919396088,
-        "total_s": 0.7613286250270903
+        "setup_s": 0.19891224999446422,
+        "mech_s": 0.5861758189275861,
+        "loop_s": 0.651656041998649,
+        "total_s": 0.8505685839918442
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:20:00.732337+00:00"
+      "utc": "2026-12-29T19:29:03.094263+00:00"
     },
     "element/static-zetasplit/stabilized/dt0.5": {
       "study": "static-zetasplit",
@@ -1658,14 +1658,14 @@
         "steps": 160
       },
       "timings": {
-        "setup_s": 0.11004683398641646,
-        "mech_s": 0.3024868784705177,
-        "loop_s": 0.3225726670352742,
-        "total_s": 0.4326198339695111
+        "setup_s": 0.19660033300169744,
+        "mech_s": 0.3102247951173922,
+        "loop_s": 0.3432946249959059,
+        "total_s": 0.539895207999507
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:59.966819+00:00"
+      "utc": "2026-12-29T19:29:02.241167+00:00"
     },
     "element/static-zetasplit/stabilized/dt1": {
       "study": "static-zetasplit",
@@ -1696,14 +1696,14 @@
         "steps": 80
       },
       "timings": {
-        "setup_s": 0.11242795805446804,
-        "mech_s": 0.1564266624627635,
-        "loop_s": 0.1668269590009004,
-        "total_s": 0.27925520902499557
+        "setup_s": 0.20524920799653046,
+        "mech_s": 0.16631033396697603,
+        "loop_s": 0.1831981249997625,
+        "total_s": 0.38844779100327287
       },
-      "git_commit": "8e2c4fc40eae901b56ffe30765bf38e99fc9a55d",
+      "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
       "git_dirty": false,
-      "utc": "2026-11-28T09:19:59.529137+00:00"
+      "utc": "2026-12-29T19:29:01.699450+00:00"
     }
   },
   "command": [
@@ -1713,5 +1713,5 @@
     "--media",
     "media"
   ],
-  "date": "2026-11-28T09:20:20+00:00"
+  "date": "2026-12-29T19:34:49+00:00"
 }

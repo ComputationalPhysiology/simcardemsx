@@ -1,20 +1,20 @@
 {
   "provenance": {
-    "git_commit": "229486d510ed7bfec27fe5c7ccd3f0f12d2c0dff",
+    "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
     "git_dirty": false,
     "versions": {
       "simcardemsx": "0.5.0",
       "fenics-dolfinx": "0.11.0.post0",
       "fenicsx-pulse": "0.14.0",
       "fenicsx-beat": "0.17.2",
-      "gotranx": "2.11.0",
+      "gotranx": "2.13.0",
       "crossbridge": "0.8.0",
       "io4dolfinx": "2.3.0",
       "numpy": "2.5.5",
       "petsc4py": "3.25.1"
     },
     "n_ranks": 1,
-    "utc": "2026-12-16T06:05:40.784117+00:00"
+    "utc": "2026-12-29T20:03:13.571914+00:00"
   },
   "runs": {
     "circulation_biv": {
@@ -37,7 +37,7 @@
       "odefile": {
         "path": "examples/odefiles/composed/torord_land_zeta.ode",
         "name": "torord_land_zeta.ode",
-        "sha256": "bd5181ab2d5ee61f9b568770cd5ae1468ee262bee83a9347f1eefd7b1f4e4de6"
+        "sha256": "e95aa3bfa3a866048c70fa0ab37e742e93aabc9efdb40cd179bb8c1a5a8b9dc3"
       },
       "cell_model": {
         "source": "composed",
@@ -92,7 +92,7 @@
           "P",
           1
         ],
-        "cell_scheme": "rush_larsen_2",
+        "cell_scheme": "conservative_rush_larsen_2",
         "splitting": "strang",
         "conductivity": "pulled_back",
         "chi_per_mm": 140.0,
@@ -315,39 +315,39 @@
         }
       },
       "provenance": {
-        "git_commit": "229486d510ed7bfec27fe5c7ccd3f0f12d2c0dff",
+        "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
         "git_dirty": false,
         "versions": {
           "simcardemsx": "0.5.0",
           "fenics-dolfinx": "0.11.0.post0",
           "fenicsx-pulse": "0.14.0",
           "fenicsx-beat": "0.17.2",
-          "gotranx": "2.11.0",
+          "gotranx": "2.13.0",
           "crossbridge": "0.8.0",
           "io4dolfinx": "2.3.0",
           "numpy": "2.5.5",
           "petsc4py": "3.25.1"
         },
         "n_ranks": 1,
-        "utc": "2026-12-15T21:08:46.520256+00:00"
+        "utc": "2026-12-29T19:57:49.436433+00:00"
       },
       "history": [
         {
-          "git_commit": "229486d510ed7bfec27fe5c7ccd3f0f12d2c0dff",
+          "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
           "git_dirty": false,
           "versions": {
             "simcardemsx": "0.5.0",
             "fenics-dolfinx": "0.11.0.post0",
             "fenicsx-pulse": "0.14.0",
             "fenicsx-beat": "0.17.2",
-            "gotranx": "2.11.0",
+            "gotranx": "2.13.0",
             "crossbridge": "0.8.0",
             "io4dolfinx": "2.3.0",
             "numpy": "2.5.5",
             "petsc4py": "3.25.1"
           },
           "n_ranks": 1,
-          "utc": "2026-12-15T20:46:26.111072+00:00"
+          "utc": "2026-12-29T19:33:39.514554+00:00"
         }
       ]
     }
@@ -361,5 +361,5 @@
     "--media-dir",
     "media"
   ],
-  "date": "2026-12-16T06:05:44+00:00"
+  "date": "2026-12-29T20:03:16+00:00"
 }

@@ -46,9 +46,8 @@ calibration is :data:`odefiles.composed.LAND_CALIBRATION` with ``Tref`` multipli
 ``--tref``, by default 3 (:data:`TREF_SCALE`, which records the sweep that chose it). At
 ``--tref 1`` the LV's isovolumic peak stays about 2 mmHg below aortic pressure and it does
 not eject in the first beat; the RV does (measured with the earlier hand-made model).
-The default of 3, physcardems' eLife scale, is the smallest of 3 to 6 under which both
-ventricles' valves open with a margin of 5 mmHg under Durrer activation (the README's
-table).
+The default of 3 is physcardems' eLife scale. Both ventricles eject with it, and their
+valves open with a margin of about 5 mmHg under Durrer activation (the README's table).
 
 The first run needs ``fenicsx-ldrb`` (numba 0.68 or later), odezoo and beat 0.16 or later.
 The README shows the committed media, drawn by ``post.py --media`` from one run.
@@ -262,9 +261,11 @@ QUAD_DEGREE = 6
 
 PERIOD = 1000.0  # ms: one beat, the circuit's RR = 1 / HR and ToR-ORd's pacing period
 
-#: The default ``--tref``, the scale of Land's ``Tref`` in ``LAND_CALIBRATION``: the
-#: smallest of 3, 4, 5 and 6 under which both ventricles' ``outflow_margin_mmHg`` (the
-#: largest ``p - p_out``) reach 5 mmHg in the first beat. Swept on 2026-11-30 at 081336d
+#: The default ``--tref``, the scale of Land's ``Tref`` in ``LAND_CALIBRATION``:
+#: physcardems' eLife scale. It was chosen as the smallest of 3, 4, 5 and 6 under which both
+#: ventricles' ``outflow_margin_mmHg`` (the largest ``p - p_out``) reached 5 mmHg in the
+#: first beat. At f273df4, with the current cell scheme and the corrected Durrer direction,
+#: 3 gives 4.99 / 5.15 and both still eject, so it was kept. Swept on 2026-11-30 at 081336d
 #: (pulse 0.13.1's lid-closed cavity volumes and fibre pull-back), 500 ms each, with the
 #: defaults (``durrer``, ``--ep-refine 2``, the composed model), as ``--tref``: LV / RV
 #: margin in mmHg, LV / RV peak pressure in mmHg.
@@ -448,7 +449,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=float,
         default=TREF_SCALE,
         help="Scale of Land's Tref in the composed model's calibration, 120 kPa (default: "
-        "%(default)s, the smallest of 3-6 under which both outflow margins reach 5 mmHg).",
+        "%(default)s, physcardems' eLife scale, under which both ventricles eject).",
     )
     parser.add_argument(
         "--save-every",

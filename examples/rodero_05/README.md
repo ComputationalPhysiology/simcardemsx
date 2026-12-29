@@ -27,8 +27,7 @@ tutorial](https://computationalphysiology.github.io/simcardemsx/reaction-eikonal
 ![The heart through the beat, coloured by the transmembrane potential](media/rodero_heart.gif)
 
 The heart is drawn base up, apex down, cut along the long axis through both ventricles and seen from the anterior side. One 800 ms beat of the default run (`--ep re+`, Durrer activation, `Tref` 7), computed
-locally on commit `a27fa22`, the head of #43, whose `src/` and `examples/rodero_05/` are
-main's at `70bf2e5` (a clean tree; `media/provenance.json` records it and the drawing's),
+locally on commit `f273df4` (a clean tree; `media/provenance.json` records it and the drawing's),
 not by CI. EP sees the deformation through the conductivity pulled back in the myocardium
 (the valve plugs keep the reference one), and its PDE is solved with CG and AMG. The
 command was
@@ -43,7 +42,7 @@ python3 post.py --output-dir output/showcase --media --media-dir media
   reference volume of 84.7 mL to 70.0 mL and the RV from 71.8 mL to 65.6 mL, and the
   preload filled them from there. The first frames therefore show no contraction.
 - It reached `t_end` and Newton converged at every one of the 400 steps (2 to 6
-  iterations, mean 3.2); 8 steps needed one retry with a fresh preconditioner. det F
+  iterations, mean 3.2); 7 steps needed one retry with a fresh preconditioner. det F
   stayed positive (minimum 0.53).
 - Durrer activation takes 51.6 ms to cover the myocardium, starting at 130 ms, which
   matches the span of the case's local activation-time map over the same vertices
@@ -52,8 +51,8 @@ python3 post.py --output-dir output/showcase --media --media-dir media
   100.6 mL, end-systolic 64.0 mL, ejection fraction 36 %, peak pressure 98 mmHg. RV:
   69.9 mL, 59.0 mL, 16 %, peak 26 mmHg. The reference conductivity gave the same to these
   digits.
-- The run took 4959 s (1.4 h) on one core: 658 s of set-up, nearly all of it the
-  settling, 4335 s of mechanics in the beat, 445 s in the cell models and 34 s in the PDE
+- The run took 4728 s (1.3 h) on one core: 630 s of set-up, nearly all of it the
+  settling, 4122 s of mechanics in the beat, 435 s in the cell models and 32 s in the PDE
   (`timings.json`).
 - The pulled-back conductivity is limited to the myocardium because the displacement it is
   built from, interpolated to P1, folded a cell of valve plug 7 at 304 ms (J = -0.0032,

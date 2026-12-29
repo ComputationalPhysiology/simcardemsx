@@ -21,7 +21,7 @@ unloaded state and turned half a revolution about the vertical axis. A sparse gr
 of the rest shape sits behind each half. A frame is drawn every 10 ms.
 
 One 1000 ms beat of the default run (`--ep durrer`, `--ep-refine 2`, `--tref 3`), computed
-locally on commit `229486d` with pulse 0.14.0 and beat 0.17.2 (a clean tree;
+locally on commit `f273df4` with pulse 0.14.0 and beat 0.17.2 (a clean tree;
 `media/provenance.json` records it and the drawing's) with `--ep-threads 4`, not by CI. EP
 sees the deformation through the pulled-back conductivity, and its PDE is solved with CG and
 AMG. The command was
@@ -34,28 +34,29 @@ python3 post.py --output-dir output/showcase --media --media-dir media
 
 - It reached `t_end` and Newton converged at every one of the 500 steps (2 to 5
   iterations, mean 2.3).
-- Durrer activation takes 88.0 ms to cover the EP mesh, with a median activation time of
-  41.4 ms (`post.py` measures both from the saved `v`). The QRS of the pseudo-ECG lasts
-  75 ms, against the 100 ms Wang et al. (2021) report for these conduction settings.
-- LV: end-diastolic volume 125.9 mL, end-systolic 57.4 mL, a volume range of 68.5 mL
-  (54 % of the end-diastolic volume), peak pressure 109.6 mmHg at 208 ms. The aortic
-  valve is open from 82 to 238 ms and 66.4 mL is ejected. The largest `p_LV - p_AR_SYS`
-  is 5.1 mmHg.
-- RV: 108.9 mL, 52.4 mL, a range of 56.5 mL (52 %), peak 25.2 mmHg at 126 ms. The
-  pulmonary valve is open from 82 to 230 ms and 52.8 mL is ejected. The largest margin is
-  5.2 mmHg.
-- The total blood volume is conserved to a relative drift of at most 4.0e-12.
-- The mean active tension peaks at 86 kPa and is 0.05 kPa at rest.
+- Durrer activation takes 85.7 ms to cover the EP mesh, with a median activation time of
+  42.3 ms (`post.py` measures both from the saved `v`). The QRS of the pseudo-ECG lasts
+  79 ms, against the 100 ms Wang et al. (2021) report for these conduction settings.
+- LV: end-diastolic volume 125.9 mL, end-systolic 58.5 mL, a volume range of 67.5 mL
+  (54 % of the end-diastolic volume), peak pressure 108.7 mmHg at 212 ms. The aortic
+  valve is open from 84 to 242 ms and 65.3 mL is ejected. The largest `p_LV - p_AR_SYS`
+  is 4.99 mmHg.
+- RV: 108.9 mL, 52.6 mL, a range of 56.3 mL (52 %), peak 25.1 mmHg at 126 ms. The
+  pulmonary valve is open from 84 to 230 ms and 52.7 mL is ejected. The largest margin is
+  5.1 mmHg.
+- The total blood volume is conserved to a relative drift of at most 1.2e-11.
+- The mean active tension peaks at 84 kPa and is 0.05 kPa at rest.
 - EP mesh: 28 629 nodes and 139 904 cells, with a mean edge length of 2.39 mm, against
   the mechanics mesh's 709 nodes. The calibrated orthotropic conductivities
-  (`summary.json`'s `ep_mesh`) give a plane wave 0.670 mm/ms along the fibres, 0.300
-  along the sheets and 0.169 along the sheet normal on the calibration slab, against
+  (`summary.json`'s `ep_mesh`) give a plane wave 0.669 mm/ms along the fibres, 0.294
+  along the sheets and 0.171 along the sheet normal on the calibration slab, against
   targets of 0.67, 0.30 and 0.17 (the velocities on the BiV itself are not measured; see
   the set-up).
-- The run took 1381 s on one process with four threads in the cell step: 41 s of set-up,
-  289 s in the cell models, 288 s in the monodomain PDE (with the conductivity's update,
-  which reassembles the PDE matrix every mechanics step) and 549 s in the mechanics
-  (`timings.json`). The slab's runs shared the machine for its first minutes.
+- The run took 1802 s on one process with four threads in the cell step: 353 s of set-up
+  (it computed the steady states and the calibration, which later runs read from the cache),
+  315 s in the cell models, 312 s in the monodomain PDE (with the conductivity's update,
+  which reassembles the PDE matrix every mechanics step) and 594 s in the mechanics
+  (`timings.json`). Other runs shared the machine.
 
 ![Pressure-volume loops, pressures, volumes and tension](media/biv_pv_loops.png)
 
@@ -93,11 +94,17 @@ rim, and a re-inflation error of 4.72 mm.
 
 ### The choice of `Tref`
 
-The default `--tref` is the smallest of 3 to 6 for which both ventricles' valves open with
-a margin (`outflow_margin_mmHg`, the largest `p - p_out`) of at least 5 mmHg in the first
-beat under Durrer activation. Four runs of 500 ms were made on commit `081336d` with the
+The default `--tref` is 3, physcardems' eLife scale. Both ventricles eject with it in the
+first beat under Durrer activation, and their outflow valves open with a margin
+(`outflow_margin_mmHg`, the largest `p - p_out`) of about 5 mmHg: 4.99 mmHg (LV) and
+5.15 mmHg (RV) in the run above.
+
+The value was chosen from a sweep, as the smallest of 3 to 6 with a margin of at least
+5 mmHg in both ventricles. Four runs of 500 ms were made on commit `081336d` with the
 defaults and pulse 0.13.1. The runs ran at the same time, so their wall times are inflated
-by contention and left out.
+by contention and left out. The sweep was not repeated after the later changes (the
+pulled-back conductivity, the current cell scheme and the corrected Durrer direction), with
+which the LV's margin at 3 is 4.99 instead of 5.19 mmHg.
 
 | `--tref` | LV margin (mmHg) | RV margin (mmHg) | LV peak (mmHg) | RV peak (mmHg) |
 | --- | --- | --- | --- | --- |
@@ -106,9 +113,9 @@ by contention and left out.
 | 5 | 6.446 | 6.336 | 116.7 | 26.4 |
 | 6 | 6.848 | 6.624 | 118.3 | 26.7 |
 
-Both ventricles eject under all four, and 3 is physcardems' eLife scale. The earlier sweep,
-under pulse 0.11.1's cavity volumes about the origin, chose 4: there 3 missed the margin
-by a hair in the LV (4.999 mmHg) and by 0.24 mmHg in the RV (4.756).
+Both ventricles eject under all four. The earlier sweep, under pulse 0.11.1's cavity
+volumes about the origin, chose 4: there 3 missed the margin by a hair in the LV
+(4.999 mmHg) and by 0.24 mmHg in the RV (4.756).
 
 ## The set-up
 
@@ -160,20 +167,20 @@ nodes.
 the numpy cell step the PDE is about 3 % of EP's time (5 against 167 ms per step in a
 probe), so lumping it would gain little, and it would move the calibrated velocities,
 which are measured under the consistent mass. With the C step on four threads the PDE is
-a larger share: in the showcase run it took 288 s against 289 s in the cell models, half
+a larger share: in the showcase run it took 312 s against 315 s in the cell models, half
 of EP's time, since the pulled-back conductivity reassembles the PDE matrix every
 mechanics step. `v` undershoots ahead of the wave front, and on a mesh this coarse
 the consistent mass is the likely cause. In this run the lowest `v` over the EP nodes,
-over the first 100 ms, is -117.4 mV at 86 ms, against a resting potential of about
--89.8 mV (from -89.88 to -89.63 mV over the nodes): 28 mV below rest.
+over the first 100 ms, is -113.4 mV at 73 ms, against a resting potential of about
+-89.8 mV (from -89.89 to -89.58 mV over the nodes): 24 mV below rest.
 
 **What is checked.** `post.py` draws what crosses (`biv_transfer.png`: `S` on the EP mesh
 beside what the backend received, and the stretch EP holds beside the mechanics'), and
 `log.csv` holds each crossing's volume mean on both meshes. In this run the means of what
-crosses back, `Zs`, `Zw` and λ, agree on the two meshes to 9.6e-14, 9.5e-14 and 1.1e-13 of
+crosses back, `Zs`, `Zw` and λ, agree on the two meshes to 9.5e-14, 9.3e-14 and 1.2e-13 of
 their peak: the average onto the mechanics mesh keeps the integral, and the interpolation
 onto the nested EP mesh is exact. The means of what crosses forward, `S` and `W`, agree to
-0.46 % and 0.41 % of their peak, since the forward transfer samples the field at the
+0.59 % and 0.52 % of their peak, since the forward transfer samples the field at the
 mechanics' quadrature points. The unloading is checked by the re-inflation error above
 (`biv_unloading.png`).
 

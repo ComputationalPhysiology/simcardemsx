@@ -1,20 +1,20 @@
 {
   "provenance": {
-    "git_commit": "c20325c2b6162fa54cbe36744710fdc687a00769",
+    "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
     "git_dirty": false,
     "versions": {
       "simcardemsx": "0.5.0",
       "fenics-dolfinx": "0.11.0.post0",
       "fenicsx-pulse": "0.14.0",
       "fenicsx-beat": "0.17.2",
-      "gotranx": "2.11.0",
+      "gotranx": "2.13.0",
       "crossbridge": "0.8.0",
       "io4dolfinx": "2.3.0",
       "numpy": "2.5.5",
       "petsc4py": "3.25.1"
     },
     "n_ranks": 1,
-    "utc": "2026-12-16T08:05:41.448913+00:00"
+    "utc": "2026-12-29T20:56:20.197404+00:00"
   },
   "runs": {
     "rodero_05": {
@@ -31,11 +31,11 @@
       "dt_ep": 0.05,
       "case_dir": {
         "path": "third-party/physcardems/cases/rodero_05",
-        "resolved": "third-party/physcardems/cases/rodero_05",
+        "resolved": "/home/shared/third-party/physcardems/cases/rodero_05",
         "files_sha256": "146a888427e674e506268ee836979b80179e3416a1aba62ba91c483d463ff464"
       },
       "odefile": {
-        "path": "/tmp/claude-0/s/187791136912/scratchpad/wt-plug/examples/odefiles/ToRORd_dynCl_endo_zetasplit.ode",
+        "path": "examples/odefiles/ToRORd_dynCl_endo_zetasplit.ode",
         "name": "ToRORd_dynCl_endo_zetasplit.ode",
         "sha256": "a34c669a34f056e8bde7c78646e176c7b872a630106af9c0a24a76b279c8d5cb"
       },
@@ -120,7 +120,7 @@
         ],
         "per_node": "steady state and celltype of the case; the activation time t_a is Durrer's, not the LAT (i_Stim_Start holds the LAT but is inert)",
         "pde_stimulus": "none",
-        "cell_scheme": "rush_larsen_2",
+        "cell_scheme": "conservative_rush_larsen_2",
         "splitting": "strang",
         "conductivity": "pulled_back",
         "conductivity_mask": "myocardium",
@@ -353,21 +353,21 @@
       },
       "history": [
         {
-          "git_commit": "a27fa2287bb104f362496f78dc04b5dfddc172be",
+          "git_commit": "f273df4dbb9c63dd5ae1aeee9e1695ddd6a52563",
           "git_dirty": false,
           "versions": {
             "simcardemsx": "0.5.0",
             "fenics-dolfinx": "0.11.0.post0",
             "fenicsx-pulse": "0.14.0",
             "fenicsx-beat": "0.17.2",
-            "gotranx": "2.11.0",
+            "gotranx": "2.13.0",
             "crossbridge": "0.8.0",
             "io4dolfinx": "2.3.0",
             "numpy": "2.5.5",
             "petsc4py": "3.25.1"
           },
           "n_ranks": 1,
-          "utc": "2026-12-16T05:54:10.680348+00:00"
+          "utc": "2026-12-29T19:28:12.012603+00:00"
         }
       ]
     }
@@ -380,5 +380,5 @@
     "--media-dir",
     "media"
   ],
-  "date": "2026-12-16T08:05:43+00:00"
+  "date": "2026-12-29T20:56:23+00:00"
 }
