@@ -758,9 +758,35 @@ def base_normal(geometry: pulse.HeartGeometry) -> np.ndarray:
     return vector / np.linalg.norm(vector)
 
 
+def rotate_base_normal(
+    geo: cardiac_geometries.geometry.Geometry,
+    target: Sequence[float],
+) -> cardiac_geometries.geometry.Geometry:
+    """``geo`` rotated so its base normal is ``target``, with
+    ``geo.info["rotation_matrix"]`` the whole rotation R from the atlas frame
+    (``x_new = R x``).
+
+    ``Geometry.rotate`` records its own rotation only, over the one a cached mesh was saved
+    with. A cache written by a cardiac-geometriesx whose base normal has the other sign is
+    turned again when it is read.
+    """
+    before = np.array(geo.info.get("rotation_matrix", np.eye(3)))
+    geo = geo.rotate(target_normal=target, base_marker="BASE")
+    geo.info["rotation_matrix"] = (np.array(geo.info["rotation_matrix"]) @ before).tolist()
+    return geo
+
+
+def chamber_markers(markers: Mapping[str, Any]) -> dict[str, Any]:
+    """``markers`` with the endocardia named by :data:`CHAMBERS`, which ukb-atlas 2 calls
+    ``LV_ENDO`` and ``RV_ENDO``."""
+    names = {f"{chamber}_ENDO": chamber for chamber in CHAMBERS}
+    return {names.get(name, name): marker for name, marker in markers.items()}
+
+
 def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, Any]):
     """The cached mesh, rotated so the base normal is ``run_settings``' (x), in metres,
-    with the mechanics' quadrature degree.
+    with the mechanics' quadrature degree and the endocardia marked ``LV`` and ``RV``
+    (:func:`chamber_markers`).
 
     Rotated after loading, as in the demo, as well as in :func:`generate_mesh`: the
     orientation is then a property of the mesh solved on, and the sliding-base condition
@@ -792,7 +818,8 @@ def load_geometry(geodir: Path, comm: MPI.Intracomm, run_settings: Mapping[str, 
             f"{path} holds no fibres on {space}, so it is not the mesh generate_mesh writes: "
             f"delete {geodir} to generate it again",
         )
-    geo = geo.rotate(target_normal=target, base_marker="BASE")
+    geo = rotate_base_normal(geo, target)
+    geo.markers = chamber_markers(geo.markers)
     geo.mesh.geometry.x[:] *= 1e-3  # mm -> m: the chamber coupling assumes metres
     geometry = pulse.HeartGeometry.from_cardiac_geometries(
         geo,
@@ -1426,11 +1453,11 @@ def make_ep_solver(
     return solver, conductivity
 
 
-def pv_point(geodir: Path) -> np.ndarray:
+def pv_point(geodir: Path, rotation: np.ndarray) -> np.ndarray:
     """The pulmonary valve's centroid in the run's frame (metres): the area-weighted
     centroid of the triangles of ``geodir / "PV_ED.stl"`` (ASCII, atlas frame, mm), mapped
-    by ``info_geometry.json``'s ``rotation_matrix`` R (``x_new = R x``, about the origin,
-    as cardiac-geometries rotates) and scaled by 1e-3. The valve is on the anterior side
+    by ``rotation``, the ``info["rotation_matrix"]`` of :func:`load_geometry`'s geometry
+    (``x_new = R x``, about the origin), and scaled by 1e-3. The valve is on the anterior side
     of beat's heart frame, whose sign the BiV's own markers cannot give (they have no
     ``PV``).
 
@@ -1460,7 +1487,6 @@ def pv_point(geodir: Path) -> np.ndarray:
         axis=1,
     )
     centroid = area @ triangles.mean(axis=1) / area.sum()
-    rotation = np.array(json.loads((geodir / "info_geometry.json").read_text())["rotation_matrix"])
     return rotation @ centroid * 1e-3
 
 
@@ -1887,7 +1913,7 @@ def main(argv: list[str] | None = None):
     activation = None
     starts_ms: list[float] = []
     if args.ep_mode == "durrer":
-        anterior_point = pv_point(GEODIR)
+        anterior_point = pv_point(GEODIR, np.array(geo.info["rotation_matrix"]))
         logger.info(f"Durrer's anterior point, the pulmonary valve's centroid: {anterior_point}")
         activation = durrer_activation(ep, anterior_point)
         starts_ms = durrer_starts(args.t_end, PERIOD)
