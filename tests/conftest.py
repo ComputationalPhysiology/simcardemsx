@@ -188,8 +188,10 @@ def _crossbridge_factory(model: str, mech: ModuleType, *, stabilized: bool = Tru
     return factory
 
 
-#: What "equal" means under MPI (:func:`_assert_same_values`).
-MPI_RTOL = 1e-10
+#: What "equal" means under MPI (:func:`_assert_same_values`). Two uninterrupted runs of
+#: the crossbridge case on 3 ranks differ by up to 1.4e-10 in the pressure, which is only
+#: 0.01 Pa there (1.5e-12 Pa, round-off of stresses in kPa).
+MPI_RTOL = 1e-9
 
 
 @pytest.fixture(autouse=True, scope="session")
